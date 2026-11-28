@@ -372,3 +372,34 @@
 **关联**
 - `script/refresh_config_file.sh`、`cmake/config/third_lib.cmake`、
   `CMakeLists.txt` 里的 `install(FILES .../third_lib.cmake DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR})`。
+
+## 2026-11-28 `cmake -E tar` 只能归档当前目录下的真实路径
+
+**现象**
+- 想给发布包加一份仓库里的说明文档（`docs/usage.md`，进包后叫 `USAGE.md`），
+  但 `cmake -E tar cf` 的条目必须是「当前工作目录下存在的路径」，
+  直接写 `../docs/usage.md` 或仓库绝对路径会打不进包（或把相对路径 `/../..` 写进归档）。
+
+**根因**
+- `cmake -E tar` 是 libarchive 的薄封装：只按给定路径归档，不做拷贝；
+  归档内路径名就是命令行里给的名字，跨目录引用会得到奇怪的前缀。
+
+**修复/规避**
+- `script/package.sh` 先在 `out/pkg/.stage/<package_name>/` 里做一份完整 staging：
+  `cp -a release/<preset>/. <stage>/` + `cp docs/usage.md <stage>/USAGE.md`，
+  再 `cd <stage> && cmake -E tar cf ... -- <条目>`；成功/失败都 `rm -rf <stage>`。
+- 这样归档条目天然是相对路径（`cjson/`、`cmake/`、`USAGE.md`…），解压即得到预设根目录。
+- 代价是多一次约 2–6MB 的本地拷贝，换来「仓库文档不进 `release/` 却随包发布」。
+
+**验证方式**
+- `./script/package.sh --preset win_mingw_debug --tag v0.0.0-doc` →
+  `cmake -E tar tf` 顶层为 `USAGE.md cjson/ cmake/ googletest/ utils/`，共 94 条（比原来多 1 条），
+  `out/pkg/` 下无 `.stage` 残留。
+
+**适用范围**
+- 所有用 `cmake -E tar` 打包、又需要附带仓库内文档/许可证文件的脚本；
+  Linux tar/zip 命令本身支持 `-C`/`--add-file`，不受此限。
+
+**关联**
+- `script/package.sh` 的 `package_preset_dir()`；`docs/usage.md`。
+

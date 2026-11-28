@@ -1,0 +1,339 @@
+# third_lib 使用说明
+
+third_lib 是给 [`origin`](https://github.com/LeeYoungCN/origin) 这类 C++ 工程准备**预编译第三方库**的仓库：
+用 `ExternalProject` 克隆/编译 `cjson`、`googletest`、`utils`，把结果安装到 `release/<preset>/`；
+消费方（origin 或任何 CMake 工程）拿到这个目录即可直接链接，不需要自己下载或编译三方库。
+
+本文覆盖四件事：**构建/刷新** → **同步给消费方** → **消费方接入** → **打包发布**，
+最后是常见问题与版本升级。
+
+> 环境要求：CMake ≥ 3.14、Git；脚本是 bash，Windows 上请用 **Git Bash / MSYS2**（见「常见问题 1」）。
+
+---
+
+## 1. 产物长什么样
+
+每个预设对应一个完整、自洽的安装树：
+
+```
+release/<preset>/
+├── cjson/
+│   ├── bin/cjson.dll               # Windows（Linux/macOS 为 libcjson.so*）
+│   ├── include/cjson/cJSON.h
+│   └── lib/cjson.lib               # MinGW 为 libcjson.dll.a
+├── googletest/
+│   ├── include/gtest/...
+│   └── lib/gtest.lib, gtest_main.lib, lib/cmake/GTest/GTestConfig.cmake
+├── utils/
+│   ├── bin/utils_shared.dll
+│   ├── include/utils_getopt_long.h
+│   └── lib/utils_static.lib, utils_shared.lib
+└── cmake/
+    ├── third_lib.cmake             # 消费方"一键接入"入口（见第 4 节）
+    ├── cjson.cmake                 # 兼容片段：CJSON_PATH / CJSON_INC_PATH / CJSON_LIB_PATH
+    ├── googletest.cmake            # 兼容片段：GTEST_PATH / GTEST_INC_PATH / GTEST_LIB_PATH
+    └── utils.cmake                 # 兼容片段：UTILS_PATH / UTILS_INC_PATH / UTILS_LIB_PATH
+```
+
+`release/<preset>/` 是**入库的交付产物**，`origin` 的 `third_party/<preset>` 就是它的拷贝；
+GitHub Release 的压缩包内容也是它（额外多一个 `USAGE.md`，即本文）。
+
+可用的 18 个预设：
+
+| 平台 | 预设 | 说明 |
+| --- | --- | --- |
+| Windows | `msvc_x64_{debug,release}`、`msvc_x86_{debug,release}` | MSVC 工具链（`cl.exe`） |
+| Windows | `win_clang_cl_{debug,release}` | `clang-cl.exe`；要求 clang ≥ 22（MSVC STL 14.52 会产生 STL1000 告警） |
+| Windows | `win_clang_msvc_{debug,release}` | `clang.exe --target=x86_64-pc-windows-msvc` |
+| Windows | `win_clang_mingw_{debug,release}` | `clang.exe --target=x86_64-w64-mingw32` |
+| Windows | `win_mingw_{debug,release}` | MinGW gcc |
+| Linux | `linux_gnu_{debug,release}`、`linux_clang_{debug,release}` | gcc / clang |
+| macOS | `darwin_clang_{debug,release}` | Apple clang |
+
+预设名自带编译器与构建类型，`CMAKE_PRESET` 由 `cmake/preset_info.cmake` 推断或直接指定。
+**预设必须与消费方编译器匹配**（MSVC 的包不能给 MinGW 工程用，见「常见问题 7」）。
+
+---
+
+## 2. 构建 / 刷新三方库
+
+### 方式 A：直接用 CMakePresets（推荐，CI 也是这条路）
+
+```bash
+# MSVC 预设：Ninja 不会自己加载 vcvars，先准备 cl.exe 环境（x86 预设也要先 export）
+export ARCHITECTURE=x64                 # msvc_x86_* 时改成 x86
+source ./script/load_msvc_env.sh
+
+cmake --preset msvc_x64_debug           # 配置
+cmake --build --preset msvc_x64_debug_build   # 构建 + 安装（targets 含 all、install）
+```
+
+- 安装前缀由 preset 的 `installDir` 决定，固定为 `release/<preset>`，无需手动传 `-DCMAKE_INSTALL_PREFIX`。
+- 构建缓存、ExternalProject 工作目录都在 `out/`（已 gitignore）：
+  `out/build/<preset>`、`out/external_build/<preset>`、`out/external_prefix/<preset>`、`out/pkg`。
+- 只要构建某个三方库：`cmake --build --preset <p>_build --target cjson`（target 名即仓库名）。
+
+### 方式 B：用脚本
+
+```bash
+./script/cmake_tools.sh --preset=list                          # 列出本平台预设
+./script/cmake_tools.sh --preset msvc_x64_debug --configure --build --install
+./script/cmake_tools.sh --preset msvc_x64_debug --configure    # 只配置（打印摘要）
+./script/cmake_tools.sh --preset msvc_x64_debug --list         # 回看本次配置生成的全部参数
+
+# 清理（默认只删构建目录，不动入库的 release/<preset>）
+./script/cmake_tools.sh --preset msvc_x64_debug --clean              # = --clean=build
+./script/cmake_tools.sh --preset msvc_x64_debug --clean=install      # 会删 release/<preset>（交付产物！）
+./script/cmake_tools.sh --preset msvc_x64_debug --clean=all
+```
+
+脚本内部会调用 `source script/load_msvc_env.sh` 准备 MSVC 环境，所以 MSVC 预设不需要额外 export。
+配置摘要会打印并落到 `out/build/<preset>/third_lib_build.conf`（键均为 `cmake_*` / `external_*` 风格）。
+
+### 用本地源码覆盖仓库（离线 / 改三方库代码调试）
+
+`cmake/external_project/<repo>.cmake` 里判据是：
+
+```cmake
+if (EXISTS ${<REPO>_SRC_DIR}/CMakeLists.txt)
+    # 使用本地源码，不下载
+    DOWNLOAD_COMMAND ""
+else()
+    # GIT_REPOSITORY + GIT_TAG 克隆
+endif()
+```
+
+把仓库源码放到 `code/<repo>/`（`cjson`、`googletest`、`utils`）即可就地编译，例如：
+
+```bash
+git clone https://github.com/LeeYoungCN/utils.git code/utils
+./script/cmake_tools.sh --preset msvc_x64_debug --configure --build --install
+```
+
+`code/` 已 gitignore；删除该目录后下次配置就回到"从 git 克隆"。
+
+### 改三方库版本
+
+版本全部集中在 `cmake/external_project/<repo>.cmake` 的 `GIT_TAG`：
+
+| 仓库 | 当前版本 | 文件 |
+| --- | --- | --- |
+| cJSON | `v1.7.15` | `cmake/external_project/cjson.cmake` |
+| googletest | `v1.18.0`（`BUILD_GMOCK=OFF`，只装 gtest） | `cmake/external_project/googletest.cmake` |
+| utils | `master`（透传 `-DCMAKE_PRESET`） | `cmake/external_project/utils.cmake` |
+
+改完重新 `--configure --build --install` 该预设，然后按第 3、5 节刷新/打包。
+
+> 父工程不设任何全局告警/优化 flags：本工程没有自己的编译目标，flags 不会被 `ExternalProject`
+> 子构建继承。要给某个仓库加选项，写进它自己的 `CMAKE_ARGS`。
+
+---
+
+## 3. 同步给消费方
+
+`release/<preset>/` 有两个来源：真实构建（第 2 节）和"配置片段刷新"。
+只改了 `cmake/config/*.cmake`（例如更新接入脚本）而没有重新构建时，用镜像脚本同步：
+
+```bash
+./script/refresh_config_file.sh
+```
+
+它把 `cmake/config/*.cmake` 覆盖/新建到**每个** `release/<preset>/cmake/`，
+并删除目标目录里已不在源清单中的 `*.cmake`（避免孤儿片段被打进发布包）。
+
+同步到 origin：
+
+```bash
+rm -rf ../origin/third_party/<preset>
+cp -a release/<preset> ../origin/third_party/<preset>
+```
+
+---
+
+## 4. 消费方接入：`cmake/third_lib.cmake`
+
+每个 `<preset>/cmake/third_lib.cmake`（以及压缩包顶层的 `cmake/third_lib.cmake`）是给消费方用的入口。
+一次 `include` 之后，路径、库名、有没有编出来都由脚本自动判断，消费方不再手写
+`*_PATH` / `*_INC_PATH` / `*_LIB_PATH`。
+
+### 最小示例
+
+```cmake
+cmake_minimum_required(VERSION 3.14)
+project(demo LANGUAGES C CXX)
+
+# 包根目录 = release/<preset>（origin 里是 third_party/<preset>）
+set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party/${CMAKE_PRESET}")
+include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")
+
+third_lib_add_packages()          # 自动加载该目录下存在的全部包
+# 或者按需：third_lib_add_package(cjson) / (utils) / (googletest)
+
+add_executable(demo main.cpp)
+target_link_libraries(demo PRIVATE third_lib::cjson third_lib::utils_static)
+
+add_executable(demo_test test.cpp)
+target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
+```
+
+### 可用的 target
+
+| target | 来源 | 说明 |
+| --- | --- | --- |
+| `third_lib::cjson` | `cjson/lib` + `cjson/bin` | Windows 下 `SHARED IMPORTED`：`IMPORTED_IMPLIB` 指向 `.lib`、`IMPORTED_LOCATION` 指向 `.dll` |
+| `third_lib::utils_static` | `utils/lib` | 静态库 |
+| `third_lib::utils_shared` | `utils/lib` + `utils/bin` | 动态库（带 dll 时同上） |
+| `third_lib::utils` | 上面两者之一 | ALIAS，优先 `utils_shared` |
+| `GTest::gtest` / `GTest::gtest_main` | `googletest` | 优先用 googletest 自带 `GTestConfig.cmake`（`find_package(GTest CONFIG)`）；缺失时手工建同名 target，消费方写法不变 |
+| `third_lib::gtest` / `third_lib::gtest_main` | 同上 | `GTest::*` 的别名，便于统一前缀 |
+
+include 目录、Windows 上的 import lib 与 dll 都由脚本设置好，不需要额外 `include_directories()` / `link_directories()`。
+
+### 包根目录怎么定位
+
+按顺序：
+
+1. 显式设置的 `THIRD_LIB_ROOT`；
+2. 已定义的 `CMAKE_THIRD_PARTY_PATH`（origin 已有这个变量）；
+3. 本脚本所在目录的上一级（即 `cmake/` 的父目录）。
+
+另外：
+
+- 目录名形如 `*_debug` / `*_release` 时自动回填 `CMAKE_PRESET`；
+- 传入的是**多预设父目录**且定义了 `CMAKE_PRESET` 时，自动下钻到 `<root>/<preset>`
+  （前提是脚本本身能被 `include` 到，例如把 `third_lib.cmake` 放在 `<root>/cmake/` 下）；
+- `THIRD_LIB_AUTOLOAD=ON` 时，include 即加载全部包（等价于省略 `third_lib_add_packages()`）。
+
+### origin 里的两种用法
+
+origin 现状（`src/CMakeLists.txt`）：只从 `third_party/<preset>/googletest` 取 gtest
+（`CMAKE_PREFIX_PATH` + `find_package(GTest QUIET)`，失败才走 `FetchContent`），不 include 本脚本。
+
+想省掉路径拼装时改成：
+
+```cmake
+# 顶层 CMakeLists.txt 已经定义了 CMAKE_THIRD_PARTY_PATH = <src>/third_party/<preset>
+include("${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake")
+third_lib_add_packages()                       # 或 third_lib_add_package(googletest)
+```
+
+### 运行期依赖
+
+Windows 上 `cjson`、`utils_shared` 是 dll，`IMPORTED_LOCATION` 只解决链接；
+运行时需要 dll 在可执行文件目录或 `PATH` 里：
+
+```cmake
+add_custom_command(TARGET demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:third_lib::cjson> $<TARGET_FILE_DIR:demo>)
+```
+
+---
+
+## 5. 打包与发布
+
+### 单预设打包
+
+```bash
+./script/package.sh --preset win_mingw_debug --tag v1.0.0
+# -> out/pkg/third_lib-win_mingw_debug-v1.0.0.zip
+# -> out/pkg/third_lib-win_mingw_debug-v1.0.0.zip.sha256
+# 不带 --tag 时用当天日期：third_lib-win_mingw_debug-20261128.zip
+```
+
+Linux / macOS 生成 `.tar.gz`。压缩包内容 = `release/<preset>/` 全部文件 + 本文（`USAGE.md`），
+解压到 `third_party/<preset>` 即可直接使用：
+
+```bash
+unzip third_lib-win_mingw_debug-v1.0.0.zip -d origin/third_party/win_mingw_debug
+sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
+```
+
+`cmake -E tar` 负责压缩，Windows 上不依赖 `zip` / `7z`。
+
+### GitHub Actions
+
+`.github/workflows/build-release.yml`：
+
+- **入口**：直接用 `CMakePresets.json`（`cmake --preset <p>` + `cmake --build --preset <p>_build`），
+  不调用 `cmake_tools.sh`；
+- **触发**：推送 `v*` tag → 构建 12 个预设并创建 GitHub Release；`workflow_dispatch` 只上传 artifacts；
+- **CI 预设（12 个）**：`msvc_x64|x86_{debug,release}`、`win_mingw_{debug,release}`、
+  `linux_gnu_{debug,release}`、`linux_clang_{debug,release}`、`darwin_clang_{debug,release}`；
+- **不进 CI**：`win_clang_cl_*`、`win_clang_msvc_*`（需要 clang ≥ 22 且工具链指向本机
+  `D:/Programs/LLVM_msvc`），本地构建后用 `package.sh` 打包；
+- **唯一额外步骤**：Windows MSVC 预设先 `source script/load_msvc_env.sh`；
+  MinGW 预设由 workflow 探测 `C:/mingw64/bin` 或 `C:/msys64/mingw64/bin` 加入 PATH。
+
+发布：
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0     # 完成后 Release 附件是 12 个包 + 各自 .sha256
+```
+
+---
+
+## 6. 常见问题
+
+**1）`bash: uname` 结果是 `Linux`，预设全部报错**
+Windows 上 PATH 里的 `bash.exe` 可能是 WSL（`C:\windows\system32\bash.exe`，路径显示成 `/mnt/e/...`）。
+显式用 Git Bash：
+
+```bash
+D:/ProgramFiles/Git/bin/bash.exe script/cmake_tools.sh --preset win_mingw_debug --configure
+```
+
+**2）`cl.exe is not a full path and was not found in the PATH`**
+Ninja 生成器不会加载 vcvars。先 `export ARCHITECTURE=x64`（或 `x86`）再 `source ./script/load_msvc_env.sh`。
+`load_msvc_env.sh` 用 `vswhere` 自动探测 VS，可用环境变量覆盖：
+`VS_PATH`、`MSVC_VERSION`、`WIN_KITS_10`、`WINSDK_VERSION`。
+
+**3）`$'\r': command not found` / `syntax error near unexpected token`**
+脚本被 CRLF 化了。仓库已加 `.gitattributes`（`* text=auto eol=lf`）；本地若仍触发，
+用 `dos2unix script/*.sh` 或 `git config core.autocrlf false` 后重新 checkout。
+
+**4）`--clean` 把 `release/<preset>` 删了**
+`release/<preset>` 是入库交付产物。`--clean` 默认只删 `out/build/<preset>`；
+`--clean=install` / `--clean=all` 会删它，脚本会先打印 warning。误删后 `git checkout HEAD -- release/<preset>`。
+
+**5）`ExternalProject_Add` 报需要 `HG_REPOSITORY`/`CVS_REPOSITORY` 之一**
+本地源码分支（`if (EXISTS ${X_SRC_DIR}/CMakeLists.txt)`）必须带 `DOWNLOAD_COMMAND ""`，
+否则 CMake 认为你没给下载方式。仓库已修正，若自行改动注意保留。
+
+**6）第一次配置创建了空的 `code/<repo>/` 后行为异常**
+判据是 `code/<repo>/CMakeLists.txt` 是否存在，不是目录是否存在。
+
+**7）`third_lib: cjson 库里没有可链接的库文件`**
+多半是**预设与消费方编译器不匹配**：找库用的后缀由消费方编译器决定
+（MSVC 找 `.lib`，MinGW 找 `.dll.a`/`.a`）。用与消费方一致的预设重新构建，或改 `THIRD_LIB_ROOT`。
+
+**8）`GTest::gtest` 找不到 / 需要 gmock**
+本仓库只安装 gtest（`BUILD_GMOCK=OFF`，与 origin 的 `cmake/fetch_gtest.cmake` 一致），
+需要 gmock 的工程请自行 `FetchContent`。旧版 `release/*` 里可能残留 `gmock*.lib`，属历史产物。
+
+**9）`include` 报 could not find requested file**
+`include()` 只能解析真实存在的路径。`THIRD_LIB_ROOT` 要指向**预设目录**
+（`third_party/<preset>`、解压后的包根目录、`release/<preset>`），不是它们的父目录；
+父目录用法见第 4 节「包根目录怎么定位」。
+
+---
+
+## 7. 目录与文档索引
+
+| 路径 | 作用 |
+| --- | --- |
+| `CMakeLists.txt` | 预设推断、`EXTERNAL_*` 路径、三方仓清单与 include 顺序 |
+| `CMakePresets.json` | 18 个预设 + `<preset>_build` 构建预设（targets 含 `all`,`install`） |
+| `cmake/preset_info.cmake` | 由编译器/系统推断 `CMAKE_PRESET`（与 origin 同名同内容） |
+| `cmake/configure/configure_summary.cmake` | 生成 `out/build/<preset>/third_lib_build.conf` 并打印摘要 |
+| `cmake/toolchains/*.cmake` | 8 个平台工具链（与 origin `cmake/toolchains/` 一致） |
+| `cmake/external_project/*.cmake` | 每个三方仓一个文件：本地源码判断、URL/tag、`CMAKE_ARGS` |
+| `cmake/config/*.cmake` | 安装到 `<prefix>/cmake/` 的消费端配置（含 `third_lib.cmake`） |
+| `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
+| `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256` |
+| `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到 `release/*/cmake/` |
+| `script/load_msvc_env.sh` | 用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量 |
+| `release/<preset>/` | 交付产物（入库） |
+| `docs/lessons.md` | 踩坑与经验记录 |
+| `README.md` | 项目概览与与 origin 的对应关系 |
