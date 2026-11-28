@@ -33,17 +33,17 @@ release/<preset>/
 `release/<preset>/` 是**入库的交付产物**，`origin` 的 `third_party/<preset>` 就是它的拷贝；
 GitHub Release 的压缩包内容也是它（额外多一个 `USAGE.md`，即本文）。
 
-可用的 18 个预设：
+可用的 18 个预设（`release/` 里目前只有一部分带预编译产物，见第 5 节末的表）：
 
-| 平台 | 预设 | 说明 |
-| --- | --- | --- |
-| Windows | `msvc_x64_{debug,release}`、`msvc_x86_{debug,release}` | MSVC 工具链（`cl.exe`） |
-| Windows | `win_clang_cl_{debug,release}` | `clang-cl.exe`；要求 clang ≥ 22（MSVC STL 14.52 会产生 STL1000 告警） |
-| Windows | `win_clang_msvc_{debug,release}` | `clang.exe --target=x86_64-pc-windows-msvc` |
-| Windows | `win_clang_mingw_{debug,release}` | `clang.exe --target=x86_64-w64-mingw32` |
-| Windows | `win_mingw_{debug,release}` | MinGW gcc |
-| Linux | `linux_gnu_{debug,release}`、`linux_clang_{debug,release}` | gcc / clang |
-| macOS | `darwin_clang_{debug,release}` | Apple clang |
+| 平台 | 预设 | 入库产物 | 说明 |
+| --- | --- | --- | --- |
+| Windows | `msvc_x64_{debug,release}`、`msvc_x86_{debug,release}` | debug + release | MSVC 工具链（`cl.exe`） |
+| Windows | `win_clang_cl_{debug,release}` | 首次推 tag 后由 CI 生成 | `clang-cl.exe`；要求 clang ≥ 22（MSVC STL 14.52 会产生 STL1000 告警） |
+| Windows | `win_clang_msvc_{debug,release}` | debug + release | `clang.exe --target=x86_64-pc-windows-msvc` |
+| Windows | `win_clang_mingw_{debug,release}` | 仅 release | `clang.exe --target=x86_64-w64-mingw32` |
+| Windows | `win_mingw_{debug,release}` | 仅 release | MinGW gcc |
+| Linux | `linux_gnu_{debug,release}`、`linux_clang_{debug,release}` | 仅 release | gcc / clang |
+| macOS | `darwin_clang_{debug,release}` | 仅 release | Apple clang |
 
 预设名自带编译器与构建类型，`CMAKE_PRESET` 由 `cmake/preset_info.cmake` 推断或直接指定。
 **预设必须与消费方编译器匹配**（MSVC 的包不能给 MinGW 工程用，见「常见问题 7」）。
@@ -345,6 +345,24 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
 git tag v1.0.0
 git push origin v1.0.0     # 完成后 Release 附件是 6 个包 + 各自 .sha256
 ```
+
+**推 tag 会回写 `release/`**：`publish` job 下载 6 个 job 的安装树 artifact，
+`rsync -a --delete` 到 master 的 `release/<preset>/`，提交 `ci: refresh release artifacts for <tag> [skip ci]`
+（无变化则不提交；`[skip ci]` 防止再触发构建）。master push 只构建验证、不回写，
+避免二进制产物反复刷新仓库历史。
+
+`release/` 里现有的预设（可按需补）：
+
+| 预设 | 入库产物 | 说明 |
+| --- | --- | --- |
+| `msvc_x64_{debug,release}`、`msvc_x86_{debug,release}` | 有 | 本地 `load_msvc_env.sh` + `cmake --preset` |
+| `win_clang_msvc_{debug,release}` | 有 | 同上（Clang + MSVC ABI 目标） |
+| `win_mingw_release`、`win_clang_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release` | 有 | 本地构建，tag 时 CI 会刷新 |
+| `win_clang_cl_{debug,release}` | 首次推 tag 后由 CI 生成 | clang-cl 自带 MSVC 环境定位 |
+
+非 MSVC ABI 的 `*_debug`（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
+`linux_clang_debug`、`darwin_clang_debug`）不再生成也不再入库；消费方 Debug 构建会自动退让到
+同族 `_release` 包（见第 4 节）。预设仍留在 `CMakePresets.json`，需要时可以本地构建。
 
 ---
 

@@ -673,4 +673,42 @@
 **关联**
 - `.github/workflows/build-release.yml`、`cmake/config/third_lib.cmake`、`README.md`、`docs/usage.md`。
 
+## 2026-11-28 想把 CI 产物回写进 `release/`：必须"单 job 汇总 + rsync --delete + [skip ci]"
+
+**现象**
+- 需求：流水线把构建产物直接落回仓库的 `release/<preset>`，让消费方永远拿到最新预编译包
+  （"即使是推送的 master 也要回写"）。
+
+**根因 / 判据**
+- 难点不在"能不能提交"，而在四点：①6 个矩阵 job 各自 `git push` 同一分支必然互相打架（非快进）；
+  ②bot 的提交若再触发 `push` 事件 → 无限循环；③`release/<preset>` 用"覆盖拷贝"会只增不减，
+  上游删掉的文件永远留在仓库；④产物提交会把二进制写进历史，仓库体积快速膨胀（当前 `release/` 约 166MB，
+  debug 目录是 release 的 3~4 倍）。
+
+**修复/规避**
+- 只让一个 **串行 `publish` job** 提交：`needs: build` → `actions/checkout@v4` 且 `ref: master`
+  → `download-artifact pattern: third_lib-build-*`（build job 额外上传 `release/<preset>` 目录树，
+  不要复用压缩包，否则 `USAGE.md` 会混进去）→ `rsync -a --delete staging/<artifact>/ release/<preset>/`
+  → `git add -A release` + `git diff --cached --quiet` 无变化就退出 → 提交
+  `ci: refresh release artifacts for <tag> [skip ci]` → `git pull --rebase origin master` 后 push，失败重试。
+- 触发面收窄为 **只有 tag**（`if: startsWith(github.ref, 'refs/tags/')`）：历史增长最小，
+  `release/` 与 tag 内容严格一致；master push 只做构建验证。若坚持 master 回写，至少保留
+  "无变化不提交"这层兜底。
+- artifact 不保留可执行位：本项目产物只有 `.lib/.a/.so/.dll/.h`，`.so` 只需读权限，不受影响。
+- 删除不再生成的预设产物：非 MSVC ABI 的 `*_debug`（`win_mingw_debug`、`win_clang_mingw_debug`、
+  `linux_gnu_debug`、`linux_clang_debug`、`darwin_clang_debug`）全部从 `release/` 移除
+  （`git rm -r`，313 个文件 / 约 43MB），预设本身保留在 `CMakePresets.json` 供本地构建。
+
+**验证方式**
+- YAML 解析通过；`release/` 删除后 `ls release` 只剩 11 个预设目录 + `cmake/`；
+- 消费方 Debug 构建（gcc + 只有 `win_mingw_release`）仍能按 ABI 退让选中 release 包（既有验证覆盖）。
+
+**适用范围**
+- 本项目 CI 的产物回写；任何"CI 产出二进制并提交回仓库"的场景都适用。
+  若仓库改用 Release 附件/包管理器分发，应停止回写以控制历史体积。
+
+**关联**
+- `.github/workflows/build-release.yml`（`publish` job、两处 `upload-artifact`）、`README.md`、
+  `docs/usage.md` 第 5 节。
+
 

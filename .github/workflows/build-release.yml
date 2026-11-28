@@ -19,6 +19,9 @@ name: Build & Release
 #     Debug 用 /MDd + _ITERATOR_DEBUG_LEVEL=2，Release 用 /MD，混用直接 LNK2038；
 #   - MinGW / Linux / macOS 上 Debug 只多 -g，libstdc++ 运行时相同，ABI 不分叉，
 #     因此 CI 只出 release 包（消费方用 Debug 构建时 third_lib.cmake 会自动退让到 _release）。
+#
+# 推 tag 时 publish job 会把安装树回写到 master 的 release/<preset>/（单个串行 job 提交，
+# [skip ci] 防止再触发一轮构建）；master push 只验证能构建，不回写，避免二进制把历史撑大。
 
 on:
   push:
@@ -145,6 +148,79 @@ jobs:
           path: out/pkg/*
           if-no-files-found: error
           retention-days: 7
+
+      # 原始安装树：给 publish job 回写 release/<preset> 用（不经过压缩包，避免 USAGE.md 混进去）。
+      - name: Upload install tree artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: third_lib-build-${{ matrix.preset }}
+          path: release/${{ matrix.preset }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Commit artifacts to release/
+    needs: build
+    # 只有推 tag 才回写仓库（历史最小，release/ 与 tag 内容一致）；master push 只验证能构建。
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Download install trees
+        uses: actions/download-artifact@v4
+        with:
+          pattern: third_lib-build-*
+          path: staging
+
+      - name: Sync artifacts into release/
+        shell: bash
+        run: |
+          set -eo pipefail
+          # staging/third_lib-build-<preset>/... -> release/<preset>/...
+          for dir in staging/*/; do
+            name="$(basename "${dir}")"
+            preset="${name#third_lib-build-}"
+            mkdir -p "release/${preset}"
+            # --delete：CI 里消失的文件（例如某个三方库删了头文件）也要从仓库删掉
+            rsync -a --delete "${dir}" "release/${preset}/"
+            echo "synced release/${preset}"
+          done
+          git status --porcelain -- release | sed -n '1,20p'
+
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -eo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A release
+          if git diff --cached --quiet; then
+            echo "release/ 没有变化，跳过提交"
+            exit 0
+          fi
+          # [skip ci] 防止这次回写再触发一轮构建
+          git commit -m "ci: refresh release artifacts for ${GITHUB_REF_NAME} [skip ci]"
+          # tag 构建期间 master 可能已经前进，rebase 后重试
+          pushed=0
+          for attempt in 1 2 3; do
+            if git pull --rebase origin master && git push origin HEAD:master; then
+              pushed=1
+              break
+            fi
+            echo "push 失败，第 ${attempt} 次重试"
+            sleep 5
+          done
+          if [ "${pushed}" -ne 1 ]; then
+            echo "::error::release/ 回写 push 失败（master 是否有分支保护？）"
+            exit 1
+          fi
 
   release:
     name: Publish release
