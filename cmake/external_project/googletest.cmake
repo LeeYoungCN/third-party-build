@@ -13,12 +13,9 @@ set(GTEST_GIT_TAG "v1.18.0")
 
 # 与 origin 的 cmake/fetch_gtest.cmake 保持一致：只构建/安装 gtest，不构建 gmock。
 # 安装产物：<prefix>/googletest/lib/gtest{,_main}.lib|.a
-
-set(GTEST_CONFIG_FILE ${EXTERNAL_CONFIG_SOURCE_DIR}/${GTEST_NAME}.cmake)
-set(GTEST_INSTALL_FILE ${GTEST_NAME}.cmake)
-install(FILES ${GTEST_CONFIG_FILE}
-        DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR}
-        RENAME ${GTEST_INSTALL_FILE})
+# 消费方式：googletest 自带可重定位的 <prefix>/googletest/lib/cmake/GTest/GTestConfig.cmake，
+# 消费方 `list(APPEND CMAKE_PREFIX_PATH <prefix>/googletest)` + `find_package(GTest CONFIG)` 即可，
+# 因此这里不再安装 third_lib 自己的 googletest.cmake 片段。
 
 # 本地源码目录（code/<repo>）里有 CMakeLists.txt 时直接用它；否则 git clone。
 # 注意：ExternalProject 要求必须给出下载方式，本地分支必须写 DOWNLOAD_COMMAND ""
