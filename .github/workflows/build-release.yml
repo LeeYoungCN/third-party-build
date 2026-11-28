@@ -67,6 +67,12 @@ jobs:
           - os: windows-latest
             preset: msvc_x64_release
             compiler: msvc
+          - os: windows-latest
+            preset: msvc_x86_debug
+            compiler: msvc
+          - os: windows-latest
+            preset: msvc_x86_release
+            compiler: msvc
           # ---- Linux: gcc（ABI 不分叉，只出 release）----
           - os: ubuntu-latest
             preset: linux_gnu_release
