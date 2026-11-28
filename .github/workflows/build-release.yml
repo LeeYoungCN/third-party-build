@@ -1,0 +1,164 @@
+name: Build & Release
+
+# 触发方式：
+#   1. 推送形如 v1.0.0 的 tag     -> 构建全部预设，并把压缩包发布到 GitHub Release
+#   2. 手动 workflow_dispatch     -> 只构建并上传 artifact，不创建 Release
+#
+# 构建入口就是 CMakePresets.json（cmake --preset / cmake --build --preset），
+# 不经过 script/cmake_tools.sh：CI 只关心"配置 → 构建 → 安装 → 打包"这条最小链路。
+# 唯一的例外是 Windows 的 MSVC 预设：Ninja + cl.exe 没有 vcvars 环境时 CMake 找不到
+# cl.exe（报 "cl.exe is not a full path and was not found in the PATH"），所以那一步
+# 先 source script/load_msvc_env.sh 把 INCLUDE/LIB/PATH 准备好，构建本身仍走 preset。
+#
+# CI 只覆盖能在 GitHub 托管 runner 上直接跑通的预设：
+#   win_clang_cl_* / win_clang_msvc_* 依赖 clang >= 22 且 toolchain 指向本机的
+#   D:/Programs/LLVM_msvc，托管 runner 上没有这套环境，因此不纳入 CI，仍在本地构建。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.preset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ---- Windows: MSVC ----
+          - os: windows-latest
+            preset: msvc_x64_debug
+          - os: windows-latest
+            preset: msvc_x64_release
+          - os: windows-latest
+            preset: msvc_x86_debug
+          - os: windows-latest
+            preset: msvc_x86_release
+          # ---- Windows: MinGW ----
+          - os: windows-latest
+            preset: win_mingw_debug
+          - os: windows-latest
+            preset: win_mingw_release
+          # ---- Linux ----
+          - os: ubuntu-latest
+            preset: linux_gnu_debug
+          - os: ubuntu-latest
+            preset: linux_gnu_release
+          - os: ubuntu-latest
+            preset: linux_clang_debug
+          - os: ubuntu-latest
+            preset: linux_clang_release
+          # ---- macOS ----
+          - os: macos-latest
+            preset: darwin_clang_debug
+          - os: macos-latest
+            preset: darwin_clang_release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve package tag
+        id: version
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="manual-$(date +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag=${tag}" >>"${GITHUB_OUTPUT}"
+
+      - name: Enable MinGW on PATH (win_mingw_*)
+        if: contains(matrix.preset, 'win_mingw')
+        shell: bash
+        run: |
+          # windows runner 自带 MinGW，位置随镜像版本略有差异，这里逐个探测。
+          found=1
+          for dir in "C:/mingw64/bin" "C:/msys64/mingw64/bin"; do
+            if [ -x "${dir}/mingw32-make.exe" ]; then
+              echo "Using MinGW: ${dir}"
+              echo "${dir}" >>"${GITHUB_PATH}"
+              found=0
+            fi
+          done
+          if [ ${found} -ne 0 ]; then
+            echo "::error::mingw32-make.exe not found, win_mingw preset cannot be built on this runner."
+            exit 1
+          fi
+
+      - name: Toolchain info
+        shell: bash
+        run: |
+          cmake --version | head -1
+          command -v ninja >/dev/null 2>&1 && ninja --version | sed 's/^/ninja /'
+          (gcc --version 2>/dev/null | head -1) || true
+          (clang --version 2>/dev/null | head -1) || true
+
+      - name: Configure / build / install by preset
+        shell: bash
+        run: |
+          set -eo pipefail
+          preset="${{ matrix.preset }}"
+
+          # MSVC 预设：先把 cl.exe 环境准备好（Ninja 生成器不会自己找 vcvars）。
+          case "${preset}" in
+          msvc_x86_debug | msvc_x86_release)
+            export ARCHITECTURE=x86
+            source ./script/load_msvc_env.sh
+            ;;
+          msvc_x64_debug | msvc_x64_release)
+            export ARCHITECTURE=x64
+            source ./script/load_msvc_env.sh
+            ;;
+          esac
+
+          # install 目标在 preset 的 buildPresets 里（targets: ["all", "install"]），
+          # 安装前缀来自 configure preset 的 installDir = release/<preset>。
+          cmake --preset "${preset}"
+          cmake --build --preset "${preset}_build"
+
+      - name: Package
+        shell: bash
+        run: |
+          ./script/package.sh --preset "${{ matrix.preset }}" --tag "${{ steps.version.outputs.tag }}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: third_lib-${{ matrix.preset }}
+          path: out/pkg/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all packages
+        uses: actions/download-artifact@v4
+        with:
+          path: out/pkg
+          merge-multiple: true
+
+      - name: Show packages
+        run: ls -l out/pkg
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/pkg/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true

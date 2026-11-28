@@ -1,0 +1,231 @@
+#!/usr/bin/bash
+# 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件，
+# 供 GitHub Release 附件、CI artifact 或手工分发使用。
+#
+# 归档内容就是 release/<preset>/ 下的全部文件（cjson/、googletest/、utils/、cmake/），
+# 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
+#   unzip third_lib-win_mingw_debug-v1.0.0.zip -d third_party/win_mingw_debug
+#
+# 用法：
+#   ./package.sh --preset <preset> [--tag <tag>]
+#   ./package.sh --preset win_mingw_debug --tag v1.0.0
+SCRIPT_DIR="$(
+    cd "$(dirname "$0")" || exit 1
+    pwd
+)"
+ROOT_DIR="$(
+    cd "${SCRIPT_DIR}/.." || exit 1
+    pwd
+)"
+
+readonly SCRIPT_DIR
+readonly ROOT_DIR
+
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/common_func.sh"
+
+cd "${ROOT_DIR}" || exit 1
+
+readonly INSTALL_ROOT_DIR="${ROOT_DIR}/release"
+readonly PACKAGE_ROOT_DIR="${ROOT_DIR}/out/pkg"
+
+arg_preset=""
+arg_tag=""
+
+function print_help() {
+    echo "$(basename "$0") [options]"
+    echo "Options:"
+    echo "    -s, --preset=<preset-name>         Package release/<preset-name>. Required."
+    echo "                                       List all presets of this platform: --preset=list"
+    echo ""
+    echo "    -t, --tag=<tag>                    Tag used in archive name, default: yyyyMMdd."
+    echo "                                       Example: v1.0.0 -> third_lib-win_mingw_debug-v1.0.0.zip"
+    echo ""
+    echo "        --help                         Get help info."
+    echo ""
+    echo "Output:"
+    echo "    out/pkg/third_lib-<preset>-<tag>.zip      (Windows)"
+    echo "    out/pkg/third_lib-<preset>-<tag>.tar.gz   (Linux / macOS)"
+    echo "    out/pkg/third_lib-<preset>-<tag>.<ext>.sha256"
+}
+
+function init_package_preset() {
+    os=$(uname -s)
+    case "${os}" in
+    MINGW* | MSYS* | CYGWIN*) os="Windows" ;;
+    Linux) os="Linux" ;;
+    Darwin) os="Darwin" ;;
+    *)
+        print_log "os: ${os} error!" error
+        exit 1
+        ;;
+    esac
+
+    case ${os} in
+    Windows)
+        preset_array=("msvc_x64_debug" "msvc_x64_release" "msvc_x86_debug" "msvc_x86_release"
+            "win_clang_cl_debug" "win_clang_cl_release"
+            "win_clang_msvc_debug" "win_clang_msvc_release"
+            "win_clang_mingw_debug" "win_clang_mingw_release"
+            "win_mingw_debug" "win_mingw_release")
+        package_ext="zip"
+        ;;
+    Linux)
+        preset_array=("linux_gnu_debug" "linux_gnu_release" "linux_clang_debug" "linux_clang_release")
+        package_ext="tar.gz"
+        ;;
+    Darwin)
+        preset_array=("darwin_clang_debug" "darwin_clang_release")
+        package_ext="tar.gz"
+        ;;
+    esac
+
+    if [ "${arg_preset}" == "list" ]; then
+        echo "${preset_array[@]}"
+        exit 0
+    fi
+
+    if [ -z "${arg_preset}" ]; then
+        print_log "--preset is required. List all presets: --preset=list" error
+        exit 1
+    fi
+
+    local matched=1
+    for preset in "${preset_array[@]}"; do
+        if [ "${preset}" == "${arg_preset}" ]; then
+            matched=0
+            break
+        fi
+    done
+    if [ ${matched} -ne 0 ]; then
+        print_log "Preset: [${arg_preset}] is not a ${os} preset. List all presets: --preset=list" error
+        exit 1
+    fi
+
+    package_preset="${arg_preset}"
+    package_tag="${arg_tag}"
+    if [ -z "${package_tag}" ]; then
+        package_tag="$(date "+%Y%m%d")"
+    fi
+    package_name="third_lib-${package_preset}-${package_tag}"
+    package_file="${PACKAGE_ROOT_DIR}/${package_name}.${package_ext}"
+}
+
+function write_sha256() {
+    local file="${1}"
+    local sha256_file="${file}.sha256"
+    local hash=""
+
+    if command -v sha256sum >/dev/null 2>&1; then
+        hash="$(sha256sum "${file}" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+        hash="$(shasum -a 256 "${file}" | awk '{print $1}')"
+    else
+        # CMake 3.19+ 自带：不依赖外部哈希工具（Windows 上 Git for Windows 没装 sha256sum 时兜底）
+        hash="$(cmake -E sha256sum "${file}" | awk '{print $1}')"
+    fi
+
+    if [ -z "${hash}" ]; then
+        print_log "Generate sha256 for [${file}] failed." error
+        exit 1
+    fi
+    printf '%s  %s\n' "${hash}" "$(basename "${file}")" >"${sha256_file}"
+    print_log "SHA256: ${sha256_file}" info
+}
+
+function package_preset_dir() {
+    local preset_dir="${INSTALL_ROOT_DIR}/${package_preset}"
+    if [ ! -d "${preset_dir}" ]; then
+        print_log "[${preset_dir}] not exist. Run: cmake_tools.sh --preset ${package_preset} --configure --build --install" error
+        exit 1
+    fi
+    if [ ! -d "${preset_dir}/cmake" ]; then
+        print_log "[${preset_dir}/cmake] not exist, package content is incomplete." error
+        exit 1
+    fi
+
+    rm -f "${package_file}" "${package_file}.sha256"
+    mkdir -p "${PACKAGE_ROOT_DIR}"
+
+    # 归档内条目：release/<preset>/ 下所有非隐藏文件（cjson/ googletest/ utils/ cmake/）
+    local entries=()
+    local entry
+    for entry in "${preset_dir}"/*; do
+        if [ -e "${entry}" ]; then
+            entries+=("$(basename "${entry}")")
+        fi
+    done
+    if [ ${#entries[@]} -eq 0 ]; then
+        print_log "[${preset_dir}] is empty." error
+        exit 1
+    fi
+
+    print_log "Packing [${preset_dir}] -> [${package_file}]" info
+    if [ "${package_ext}" == "zip" ]; then
+        # cmake -E tar 在到处都有（Git Bash / CI 上不保证有 zip 与 7z）
+        if ! (
+            cd "${preset_dir}" || exit 1
+            cmake -E tar "cf" "${package_file}" --format=zip -- "${entries[@]}"
+        ); then
+            print_log "Package [${package_file}] failed." error
+            exit 1
+        fi
+    else
+        if ! (
+            cd "${preset_dir}" || exit 1
+            cmake -E tar "czf" "${package_file}" -- "${entries[@]}"
+        ); then
+            print_log "Package [${package_file}] failed." error
+            exit 1
+        fi
+    fi
+
+    write_sha256 "${package_file}"
+    print_log "[${package_preset}] Package success: ${package_file} ($(du -h "${package_file}" | awk '{print $1}'))" info
+}
+
+function main() {
+    if ! ARGS=$(
+        getopt -o s:t: \
+            --long preset:,tag:,help \
+            -n "$0" -- "$@"
+    ); then
+        print_log "getopt failed." error
+        exit 1
+    fi
+
+    eval set -- "$ARGS"
+
+    while true; do
+        case "$1" in
+        -s | --preset)
+            arg_preset="${2}"
+            shift 2
+            ;;
+        -t | --tag)
+            arg_tag="${2}"
+            shift 2
+            ;;
+        --help)
+            print_help
+            exit 0
+            ;;
+        --)
+            shift 1
+            break
+            ;;
+        *)
+            print_log "Invalid getopt param [${1}]." error
+            exit 1
+            ;;
+        esac
+    done
+
+    readonly arg_preset
+    readonly arg_tag
+
+    init_package_preset
+    package_preset_dir
+}
+
+main "$@"
