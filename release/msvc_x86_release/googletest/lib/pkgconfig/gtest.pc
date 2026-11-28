@@ -1,5 +1,5 @@
-libdir=E:/code/third_lib/release/msvc_x86_release/googletest/lib
-includedir=E:/code/third_lib/release/msvc_x86_release/googletest/include
+libdir=D:/a/third_lib/third_lib/release/msvc_x86_release/googletest/lib
+includedir=D:/a/third_lib/third_lib/release/msvc_x86_release/googletest/include
 
 Name: gtest
 Description: GoogleTest (without main() function)

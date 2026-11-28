@@ -7,7 +7,7 @@ if(CMAKE_VERSION VERSION_LESS "2.8.3")
    message(FATAL_ERROR "CMake >= 2.8.3 required")
 endif()
 cmake_policy(PUSH)
-cmake_policy(VERSION 2.8.3...4.1)
+cmake_policy(VERSION 2.8.3...4.3)
 #----------------------------------------------------------------
 # Generated CMake target import file.
 #----------------------------------------------------------------
@@ -47,13 +47,13 @@ unset(_cmake_expected_targets)
 
 
 # The installation prefix configured by this project.
-set(_IMPORT_PREFIX "E:/code/third_lib/release/msvc_x86_release/cjson")
+set(_IMPORT_PREFIX "D:/a/third_lib/third_lib/release/msvc_x86_release/cjson")
 
 # Create imported target cjson
 add_library(cjson SHARED IMPORTED)
 
 set_target_properties(cjson PROPERTIES
-  INTERFACE_INCLUDE_DIRECTORIES "E:/code/third_lib/release/msvc_x86_release/cjson/include"
+  INTERFACE_INCLUDE_DIRECTORIES "D:/a/third_lib/third_lib/release/msvc_x86_release/cjson/include"
 )
 
 # Load information for each installed configuration.

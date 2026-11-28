@@ -2,8 +2,8 @@
 set(CJSON_UTILS_FOUND OFF)
 
 # The include directories used by cJSON
-set(CJSON_INCLUDE_DIRS "E:/code/third_lib/release/msvc_x86_debug/cjson/include")
-set(CJSON_INCLUDE_DIR "E:/code/third_lib/release/msvc_x86_debug/cjson/include")
+set(CJSON_INCLUDE_DIRS "D:/a/third_lib/third_lib/release/msvc_x86_debug/cjson/include")
+set(CJSON_INCLUDE_DIR "D:/a/third_lib/third_lib/release/msvc_x86_debug/cjson/include")
 
 get_filename_component(_dir "${CMAKE_CURRENT_LIST_FILE}" PATH)
 
