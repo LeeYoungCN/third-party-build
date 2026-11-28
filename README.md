@@ -106,8 +106,8 @@ sha256sum -c third_lib-win_mingw_debug-v1.1.0.zip.sha256   # 校验
 结构参考 origin 的 `.github/workflows/cmake-multi-cmake-presets.yml`（矩阵 + 装编译器 + preset 构建 + 打包）：
 
 - **入口**：只用 `CMakePresets.json` —— `cmake --preset <p>` + `cmake --build --preset <p>_build`
-  （`<p>_build` 的 targets 含 `all` 与 `install`，安装前缀由 preset 的 `installDir` 决定），
-  不调用 `script/cmake_tools.sh`。
+  （`<p>_build` 只构建 `all`；安装由各三方仓自己的 ExternalProject 步骤装到 `release/<p>`，
+  顶层没有 install 规则，所以 Makefile 生成器上没有 `install` 目标），不调用 `script/cmake_tools.sh`。
 - **触发**：推 `v*` tag 时构建全部预设并发布 Release；push/PR 到 `master` 和手动 `workflow_dispatch` 只上传 artifacts。
 - **CI 预设**（10 个）：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
   `msvc_x64_debug`、`msvc_x64_release`、`msvc_x86_debug`、`msvc_x86_release`、

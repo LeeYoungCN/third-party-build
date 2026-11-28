@@ -1,5 +1,44 @@
 # 经验记录
 
+## 2026-11-28 顶层没有 install 规则时，Makefile 生成器不会生成 `install` 目标
+
+**现象**
+- CI 的 macOS job（`darwin_clang_release`）在 `cmake --build --preset darwin_clang_release_build` 末尾报：
+
+  ```
+  [100%] Completed 'googletest'
+  [100%] Built target googletest
+  make: *** No rule to make target `install'.  Stop.
+  Error: Process completed with exit code 2.
+  ```
+
+  产物其实是完整的（日志里 googletest 的 `Install the project...` 已经跑完），只死在外层 `install` 目标上。
+
+**根因**
+- 接入脚本收敛为唯一一份后，顶层 `CMakeLists.txt` 里唯一的 `install(FILES ...)` 被删除，顶层**再无任何 install 规则**。
+- CMake 的 Makefile 系生成器（Unix Makefiles / MinGW Makefiles / NMake）只在存在 install 规则时才生成 `install` 目标；
+  Ninja 生成器则总会生成（空跑也算成功）——所以 Windows（Ninja）job 通过，macOS/Linux（Makefiles）必失败。
+- 最小复现（VS 环境、`-G "NMake Makefiles"`、`project(probe NONE)` 无 install 规则）：
+  `NMAKE : fatal error U1073: don't know how to make 'install'`。
+
+**修复/规避**
+- build preset 的 `targets` 从 `["all","install"]` 改成 `["all"]`：三方库各自有 `ExternalProject` install step，
+  已经在 `all` 里装到 `release/<preset>`，外层 `install` 是多余的。
+- 保留可用性：`script/cmake_tools.sh --install`（`cmake --install`）没有规则时是成功的空操作，不会报错；
+  以后真给顶层加 install 规则时，再把 `install` 加回 `targets`。
+
+**验证方式**
+- `cmake --list-presets=build` 正常；解析 `CMakePresets.json` 后所有 build preset 的 `targets` 只剩 `all`。
+- 本机 Ninja 预设 `cmake --build --preset msvc_x64_release_build` 通过；Makefile 系由 CI（macOS/Linux job）复验。
+
+**适用范围**
+- 用 `cmake --build --preset` 批量跑多个 target 的构建；单独 `cmake --install` 不受影响。
+- 仅顶层“没有 install 规则”时触发；有 install 规则（哪怕只是 `install(CODE ...)`）的工程不会遇到。
+
+**关联**
+- 变更：`CMakePresets.json`（`project_build_base.targets`）、`.github/workflows/build-release.yml`（step 名与注释）、
+  `README.md` / `docs/usage.md`（入口说明）、`docs/lessons.md`（本条目 + 修正旧条目）
+
 ## 2026-11-28 third_lib.cmake 只做路由，三方库一律走自带 find_package
 
 **现象**
@@ -475,9 +514,9 @@
   CMake 的 compiler 探测只是把 `CMAKE_C_COMPILER=cl.exe` 交给 PATH 解析，PATH 里没有就是找不到。
 
 **修复/规避**
-- 构建入口用 preset（`cmake --preset` / `cmake --build --preset <p>_build`，其 `targets` 含 `all`,`install`，
-  安装前缀来自 `installDir=release/<preset>`），只在 MSVC 预设下多一步
-  `source script/load_msvc_env.sh`（`msvc_x86_*` 前先 `export ARCHITECTURE=x86`）。
+- 构建入口用 preset（`cmake --preset` / `cmake --build --preset <p>_build`，安装前缀来自
+  `installDir=release/<preset>`；`targets` 只列 `all`——见下方 2026-11-28 的修正条目），
+  只在 MSVC 预设下多一步 `source script/load_msvc_env.sh`（`msvc_x86_*` 前先 `export ARCHITECTURE=x86`）。
 - 注意 `set -u` 与 `load_msvc_env.sh` 冲突：脚本里读 `${VS_PATH}` 等未定义变量会直接退出，
   CI step 用 `set -eo pipefail`，不要加 `-u`。
 

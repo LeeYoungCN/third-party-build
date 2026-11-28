@@ -62,10 +62,12 @@ export ARCHITECTURE=x64                 # msvc_x86_* 时改成 x86
 source ./script/load_msvc_env.sh
 
 cmake --preset msvc_x64_debug           # 配置
-cmake --build --preset msvc_x64_debug_build   # 构建 + 安装（targets 含 all、install）
+cmake --build --preset msvc_x64_debug_build   # 构建（targets 只有 all；安装由各三方仓的 ExternalProject 步骤完成）
 ```
 
 - 安装前缀由 preset 的 `installDir` 决定，固定为 `release/<preset>`，无需手动传 `-DCMAKE_INSTALL_PREFIX`。
+- 顶层没有 install 规则（每个三方仓在自己的 ExternalProject 步骤里安装），所以 build preset 只列 `all`：
+  Makefile 生成器（macOS/Linux）在没有 install 规则时不会生成 `install` 目标。
 - 构建缓存、ExternalProject 工作目录都在 `out/`（已 gitignore）：
   `out/build/<preset>`、`out/external_build/<preset>`、`out/external_prefix/<preset>`、`out/pkg`。
 - 只要构建某个三方库：`cmake --build --preset <p>_build --target cjson`（target 名即仓库名）。
@@ -447,7 +449,7 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | 路径 | 作用 |
 | --- | --- |
 | `CMakeLists.txt` | 预设推断、`EXTERNAL_*` 路径、三方仓清单与 include 顺序 |
-| `CMakePresets.json` | 18 个预设 + `<preset>_build` 构建预设（targets 含 `all`,`install`） |
+| `CMakePresets.json` | 18 个预设 + `<preset>_build` 构建预设（targets 只有 `all`；install 由各三方仓的 ExternalProject 步骤完成） |
 | `cmake/preset_info.cmake` | 由编译器/系统推断 `CMAKE_PRESET`（与 origin 同名同内容） |
 | `cmake/configure/configure_summary.cmake` | 生成 `out/build/<preset>/third_lib_build.conf` 并打印摘要 |
 | `cmake/toolchains/*.cmake` | 8 个平台工具链（与 origin `cmake/toolchains/` 一致） |

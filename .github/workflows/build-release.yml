@@ -173,11 +173,12 @@ jobs:
           set -eo pipefail
           cmake --preset="${{ matrix.preset }}"
 
-      - name: Build And Install
+      - name: Build
         shell: bash
         run: |
           set -eo pipefail
-          # buildPreset 的 targets 是 ["all", "install"]，安装前缀 = preset 的 installDir（release/<preset>）。
+          # buildPreset 只构建 "all"：每个三方仓在自己的 ExternalProject 步骤里装到 release/<preset>。
+          # 顶层没有 install 规则，Makefile 生成器（macOS/Linux）因此没有 install 目标，不能把它写进 targets。
           cmake --build --preset="${{ matrix.preset }}_build"
 
       # pin 改了但产物没重建时，回写会把旧版本静默写进 release/。这里在提交前就失败。

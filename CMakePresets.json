@@ -266,9 +266,9 @@
         {
             "name": "project_build_base",
             "hidden": true,
+            "description": "Build 'all' only: each ExternalProject runs its own install step, the top-level tree has no install rules (Makefile generators would have no 'install' target).",
             "targets": [
-                "all",
-                "install"
+                "all"
             ],
             "jobs": 4
         },
@@ -276,7 +276,7 @@
             "name": "msvc_x64_debug_build",
             "configurePreset": "msvc_x64_debug",
             "displayName": "MSVC x64 Debug Build",
-            "description": "Build all ExternalProjects, then install into release/<preset>.",
+            "description": "Build all ExternalProjects (each installs into release/<preset> via its own ExternalProject step).",
             "inherits": "project_build_base"
         },
         {
