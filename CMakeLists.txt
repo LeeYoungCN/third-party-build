@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.14)
 
-# 三方库构建工程：用 ExternalProject 下载/构建 cjson、googletest、utils，
+# 三方库构建工程：用 ExternalProject 下载/构建 cjson、googletest，
 # 安装到 release/<preset>；origin 项目把该目录整体拷到 third_party/<preset> 使用。
 # 目录约定与 origin 保持一致：
 #   cmake/preset_info.cmake               推断/规范化 CMAKE_PRESET
@@ -31,7 +31,7 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/preset_info.cmake)
 
 # 三方仓清单：同时也是 include 顺序（构建依赖顺序）。
-set(THIRD_LIB_EXTERNAL_PROJECTS cjson googletest utils)
+set(THIRD_LIB_EXTERNAL_PROJECTS cjson googletest)
 
 set(EXTERNAL_CODE_DIR          ${PROJECT_SOURCE_DIR}/code)
 set(EXTERNAL_STAMP_DIR         ${PROJECT_SOURCE_DIR}/stamp/${CMAKE_PRESET})

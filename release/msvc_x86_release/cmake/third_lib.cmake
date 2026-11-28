@@ -10,10 +10,9 @@
 #   third_lib_add_packages()                  # 自动加载全部包
 #   # 或按需加载
 #   third_lib_add_package(cjson)
-#   third_lib_add_package(utils)
 #   third_lib_add_package(googletest)
 #
-#   target_link_libraries(app PRIVATE third_lib::cjson third_lib::utils_static)
+#   target_link_libraries(app PRIVATE third_lib::cjson)
 #   target_link_libraries(test PRIVATE GTest::gtest GTest::gtest_main)
 #
 # 脚本做的事：
@@ -21,10 +20,10 @@
 #   2. 如果根目录下是"多预设"（<root>/<preset>/cmake/），按消费方**自己的**编译器/构建类型
 #      自动选择预设（MSVC→msvc_x64_*、clang-cl→win_clang_cl_*、MinGW→win_mingw_*、
 #      Linux GNU→linux_gnu_*…），无需消费方定义 CMAKE_PRESET；
-#   3. 设置 legacy 变量（CJSON_PATH/CJSON_INC_PATH/... 、GTEST_* 、UTILS_*），
+#   3. 设置 legacy 变量（CJSON_PATH/CJSON_INC_PATH/... 、GTEST_*），
 #      与旧的 <name>.cmake 片段保持兼容；
-#   4. 建立 imported target：third_lib::cjson、third_lib::utils_static / utils_shared /
-#      utils（prefer shared），googletest 走原生 find_package(GTest)，失败时兜底建 GTest::gtest。
+#   4. 建立 imported target：third_lib::cjson（也可直接用 cJSON 自带的 find_package），
+#      googletest 走原生 find_package(GTest)，失败时兜底建 GTest::gtest。
 #
 # 可覆盖的输入变量：
 #   THIRD_LIB_ROOT      包根目录（默认由本文件位置推断）
@@ -218,7 +217,7 @@ endif()
 ########## 可用包与 legacy 变量 ##########
 
 set(THIRD_LIB_AVAILABLE_PACKAGES "")
-foreach(_third_lib_pkg cjson googletest utils)
+foreach(_third_lib_pkg cjson googletest)
     if (EXISTS "${THIRD_LIB_ROOT}/${_third_lib_pkg}")
         list(APPEND THIRD_LIB_AVAILABLE_PACKAGES "${_third_lib_pkg}")
     endif()
@@ -236,14 +235,6 @@ if (EXISTS "${THIRD_LIB_ROOT}/googletest")
     set(GTEST_INC_PATH "${GTEST_PATH}/include")
     set(GTEST_LIB_PATH "${GTEST_PATH}/lib")
     set(GTEST_LIB_NAME gtest)
-endif()
-
-if (EXISTS "${THIRD_LIB_ROOT}/utils")
-    set(UTILS_PATH "${THIRD_LIB_ROOT}/utils")
-    set(UTILS_INC_PATH "${UTILS_PATH}/include")
-    set(UTILS_LIB_PATH "${UTILS_PATH}/lib")
-    set(UTILS_STATIC_LIB_NAME utils_static)
-    set(UTILS_SHARED_LIB_NAME utils_shared)
 endif()
 
 message(STATUS "third_lib: root=${THIRD_LIB_ROOT} preset=${THIRD_LIB_PRESET} packages=${THIRD_LIB_AVAILABLE_PACKAGES}")
@@ -316,22 +307,6 @@ function(_third_lib_add_cjson pkg_dir)
     endif()
 endfunction()
 
-function(_third_lib_add_utils pkg_dir)
-    if (TARGET third_lib::utils_static)
-        return()
-    endif()
-    _third_lib_add_imported_library(third_lib::utils_static "${pkg_dir}" utils_static)
-    _third_lib_add_imported_library(third_lib::utils_shared "${pkg_dir}" utils_shared)
-
-    if (TARGET third_lib::utils_shared)
-        add_library(third_lib::utils ALIAS third_lib::utils_shared)
-    elseif (TARGET third_lib::utils_static)
-        add_library(third_lib::utils ALIAS third_lib::utils_static)
-    else()
-        message(FATAL_ERROR "third_lib: utils 库里没有 utils_static / utils_shared（${pkg_dir}/lib）")
-    endif()
-endfunction()
-
 function(_third_lib_add_googletest pkg_dir)
     if (TARGET GTest::gtest)
         if (NOT TARGET third_lib::gtest)
@@ -392,8 +367,6 @@ function(third_lib_add_package name)
 
     if (name STREQUAL "cjson")
         _third_lib_add_cjson("${THIRD_LIB_ROOT}/cjson")
-    elseif (name STREQUAL "utils")
-        _third_lib_add_utils("${THIRD_LIB_ROOT}/utils")
     elseif (name STREQUAL "googletest")
         _third_lib_add_googletest("${THIRD_LIB_ROOT}/googletest")
     else()
