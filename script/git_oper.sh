@@ -9,13 +9,14 @@
 #
 # 用法：
 #   ./script/git_oper.sh pull  [--remote <name>] [--branch <name>] [--no-retry]
-#   ./script/git_oper.sh push  [<branch|tag>] [--force] [--dry-run] [--no-retry] [--remote <name>]
+#   ./script/git_oper.sh push  [<branch|tag>] [<remote>] [-f|--force] [--dry-run] [--no-retry]
 #   ./script/git_oper.sh list
 #
 # 例子：
 #   ./script/git_oper.sh push master              # 推本地 master 到 origin/master
 #   ./script/git_oper.sh push v1.0.0              # 推本地 tag v1.0.0
-#   ./script/git_oper.sh push v1.0.0 --force      # tag 改指了其它提交后重推
+#   ./script/git_oper.sh push v1.0.0 -f           # = git push -f origin v1.0.0（tag 改指后重推）
+#   ./script/git_oper.sh push v1.0.0 origin -f    # 同上，远端写成位置参数
 #   ./script/git_oper.sh push feature-x           # 推任意本地分支
 #   ./script/git_oper.sh push master --dry-run    # 只打印将执行的命令
 #
@@ -41,7 +42,7 @@ function print_help() {
     cat <<'EOF'
 Usage:
   script/git_oper.sh pull  [--remote <name>] [--branch <name>] [--no-retry]
-  script/git_oper.sh push  [<branch|tag>] [--force] [--dry-run] [--no-retry] [--remote <name>]
+  script/git_oper.sh push  [<branch|tag>] [<remote>] [-f|--force] [--dry-run] [--no-retry]
   script/git_oper.sh list
 
 Commands:
@@ -50,12 +51,17 @@ Commands:
   list    列出本地分支与 tag
 
 Options:
-  --remote <name>  远端名，默认 origin
+  -r, --remote <name>  远端名，默认 origin（也可作为第二个位置参数给出）
   --branch <name>  pull 的远端分支，默认当前分支的上游
-  --force          push 时加 --force（tag 改指、覆盖远端历史时才用）
+  -f, --force      push 时加 --force（等价 git push -f origin <ref>；只用于 tag 改指等场景）
   --dry-run        只打印将要执行的命令，不真正执行
   --no-retry       只执行一次，不自动重试
   -h, --help       显示本帮助
+
+Examples:
+  script/git_oper.sh push v1.0.0 -f          = git push -f origin v1.0.0
+  script/git_oper.sh push v1.0.0 origin -f   = git push -f origin v1.0.0
+  script/git_oper.sh push master             = git push origin master
 
 Environment:
   GIT_OPER_RETRY_DELAY  重试间隔秒数，默认 5
@@ -270,19 +276,20 @@ pull)
     ;;
 push)
     arg_ref=""
+    arg_ref_set="no"
     arg_remote="origin"
     arg_force="no"
     arg_dry_run="no"
     arg_retry="yes"
     while [ $# -gt 0 ]; do
         case "$1" in
-        --remote)
+        -r | --remote)
             [ $# -ge 2 ] || invalid_param "--remote needs a value"
             arg_remote="$2"
             shift 2
             ;;
         --remote=*) arg_remote="${1#*=}"; shift ;;
-        --force) arg_force="yes"; shift ;;
+        -f | --force) arg_force="yes"; shift ;;
         --dry-run) arg_dry_run="yes"; shift ;;
         --no-retry) arg_retry="no"; shift ;;
         -h | --help) print_help; exit 0 ;;
@@ -290,10 +297,15 @@ push)
             invalid_param "$1"
             ;;
         *)
-            if [ -n "${arg_ref}" ]; then
-                invalid_param "$1 (一次只能推一个分支或 tag)"
+            if [ "${arg_ref_set}" = "no" ]; then
+                arg_ref="$1"
+                arg_ref_set="yes"
+            elif git remote 2>/dev/null | grep -qx "$1"; then
+                # 兼容 `git push -f origin v1.0.0` 的书写顺序：第二个位置参数当远端名
+                arg_remote="$1"
+            else
+                invalid_param "$1 (一次只能推一个分支或 tag；第二个位置参数只能是远端名)"
             fi
-            arg_ref="$1"
             shift
             ;;
         esac
