@@ -323,8 +323,12 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
 - **入口**：直接用 `CMakePresets.json`（`cmake --preset <p>` + `cmake --build --preset <p>_build`），
   不调用 `cmake_tools.sh`，也不需要 `load_msvc_env.sh`；
 - **触发**：push / PR 到 `master` 只构建；推送 `v*` tag → 构建全部并创建 GitHub Release；`workflow_dispatch` 手动触发；
-- **CI 预设（10 个）**：`win_clang_cl_{debug,release}`、`win_mingw_{debug,release}`、
-  `linux_gnu_{debug,release}`、`linux_clang_{debug,release}`、`darwin_clang_{debug,release}`；
+- **CI 预设（6 个）**：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
+  `linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`；
+- **为什么只有 MSVC ABI 出 debug 包**：`msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 的 Debug 用
+  `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用会 LNK2038，所以必须双份；
+  MinGW / Linux / macOS 的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，只出 release 即可，
+  消费方用 Debug 构建时 `third_lib.cmake` 会自动退让到同族 `_release` 包；
 - **编译器准备（只有 CI 需要）**：
   - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
@@ -339,7 +343,7 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
 
 ```bash
 git tag v1.0.0
-git push origin v1.0.0     # 完成后 Release 附件是 10 个包 + 各自 .sha256
+git push origin v1.0.0     # 完成后 Release 附件是 6 个包 + 各自 .sha256
 ```
 
 ---

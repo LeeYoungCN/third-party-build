@@ -633,4 +633,44 @@
 - 参考：`E:\code\origin\.github\workflows\cmake-multi-cmake-presets.yml`；上文「CI 直接用 CMakePresets，
   但 MSVC 预设必须先准备 `cl.exe` 环境」是本地链路的说明，CI 已改走 clang-cl。
 
+## 2026-11-28 预编译三方库是否需要 debug/release 双份，取决于 ABI 是否分叉
+
+**现象**
+- 一开始 CI 给 10 个预设都出包（每个族 debug+release 各一份），构建时间是纯 release 的两倍，
+  仓库里 `release/` 也堆了 16 个预设目录（debug 目录普遍比 release 大 3~4 倍）。
+
+**根因 / 判据**
+- 只有 **MSVC ABI** 的 Debug/Release 产物互不兼容：
+  Debug 用 `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`，Release 用 `/MD`，混用链接直接
+  `LNK2038: mismatch detected for '_ITERATOR_DEBUG_LEVEL'/'RuntimeLibrary'`。
+  属于这一族的是 `msvc_*`、`win_clang_cl_*`、`win_clang_msvc_*`（clang-cl 也走 MSVC STL/CRT）。
+- **MinGW / Linux / macOS 不分叉**：CMake 的 `Debug` 只加 `-g`（`Release` 是 `-O3 -DNDEBUG`），
+  libstdc++/libc++ 运行时是同一个，静态库/动态库命名也不带后辍差异，Release 包可以直接给
+  Debug 消费方链接。
+- 例外（需要小心，但不是默认行为）：消费方开 `_GLIBCXX_DEBUG`/`_GLIBCXX_ASSERTIONS`（debug 容器 ABI），
+  或 MinGW 静态 CRT 选项不一致（`-static-libstdc++` 一边有一边没有）。
+
+**修复/规避**
+- CI 只对 MSVC ABI 族出双份：矩阵 6 项 = `win_clang_cl_{debug,release}` + `win_mingw_release`
+  + `linux_gnu_release` + `linux_clang_release` + `darwin_clang_release`。
+- `cmake/config/third_lib.cmake` 增加 `_third_lib_preset_msvc_abi()`：
+  MSVC ABI 族缺少与构建类型一致的包时 **FATAL_ERROR**（提示先构建该预设，或显式
+  `THIRD_LIB_PRESET` 自行承担风险），非 MSVC ABI 族才允许"同族任意"退让，并在 STATUS 里
+  打印真实原因（`退让：win_mingw_debug 不存在；…改用 win_mingw_release`）。
+- 注意 `set(var "a" "b")` 会生成列表（打印时多一个 `;`），拼提示语要用 `string(CONCAT ...)`。
+
+**验证方式**
+- 只有 `win_mingw_release` 的临时根 + gcc + `-DCMAKE_BUILD_TYPE=Debug`：
+  `third_lib: 选择预设 win_mingw_release（退让：…改用 win_mingw_release）`，链接运行成功。
+- 只有 `msvc_x64_release` 的临时根 + cl.exe + Debug：按预期 FATAL_ERROR：
+  `third_lib: msvc_x64 属于 MSVC ABI，Debug(/MDd) 与 Release(/MD) 的预编译包不能互相顶替…`
+- 完整 `release/` + cl.exe：Debug → `msvc_x64_debug`，Release → `msvc_x64_release`（精确匹配）。
+
+**适用范围**
+- 预编译三方库的分发策略（本项目 `release/<preset>` → 消费方 `third_party/<preset>`）。
+  macOS/Linux 上若将来开启 sanitizer/debug STL，需重新评估"一份够"的结论。
+
+**关联**
+- `.github/workflows/build-release.yml`、`cmake/config/third_lib.cmake`、`README.md`、`docs/usage.md`。
+
 

@@ -48,7 +48,7 @@
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH`（CI 用 clang-cl，不需要） |
-| `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包，推 tag 时发布到 GitHub Release |
+| `.github/workflows/build-release.yml` | CI：6 个预设矩阵构建、打包，推 tag 时发布到 GitHub Release |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到已生成的 `release/*/cmake/`（并删除过期片段） |
 | `release/<preset>/` | 交付产物（入库），origin 的 `third_party/<preset>` 拷贝自这里 |
 | `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
@@ -102,8 +102,12 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256   # 校验
   （`<p>_build` 的 targets 含 `all` 与 `install`，安装前缀由 preset 的 `installDir` 决定），
   不调用 `script/cmake_tools.sh`。
 - **触发**：推 `v*` tag 时构建全部预设并发布 Release；push/PR 到 `master` 和手动 `workflow_dispatch` 只上传 artifacts。
-- **CI 预设**（10 个）：`win_clang_cl_{debug,release}`、`win_mingw_{debug,release}`、
-  `linux_gnu_{debug,release}`、`linux_clang_{debug,release}`、`darwin_clang_{debug,release}`。
+- **CI 预设**（6 个）：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
+  `linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`。
+- **为什么只有 MSVC ABI 出 debug 包**：`msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 在 Debug 下用
+  `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用必然 LNK2038，必须双份；MinGW / Linux / macOS
+  的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，所以只出 release。消费方用 Debug 构建时
+  `third_lib.cmake` 会自动退让到同族 `_release` 包并打印选择原因。
 - **编译器准备**（仅 CI 步骤，跟 preset 无关）：
   - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
@@ -118,7 +122,7 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256   # 校验
 
 ```bash
 git tag v1.0.0
-git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 10 个包 + 对应 .sha256
+git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 6 个包 + 对应 .sha256
 ```
 
 ## 第三方库版本

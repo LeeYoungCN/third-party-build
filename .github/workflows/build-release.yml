@@ -13,6 +13,12 @@ name: Build & Release
 #     script/load_msvc_env.sh + cmake --preset 构建；
 #   - win_clang_msvc_* / win_clang_mingw_* 的 CMakePresets 里缓存了本机
 #     D:/Programs/LLVM_msvc/bin/clang.exe，托管 runner 上没有这套路径，同样只本地构建。
+#
+# debug/release 是否都要出包，取决于 ABI 是否分叉：
+#   - MSVC ABI 族（msvc_*、win_clang_cl_*、win_clang_msvc_*）必须双份：
+#     Debug 用 /MDd + _ITERATOR_DEBUG_LEVEL=2，Release 用 /MD，混用直接 LNK2038；
+#   - MinGW / Linux / macOS 上 Debug 只多 -g，libstdc++ 运行时相同，ABI 不分叉，
+#     因此 CI 只出 release 包（消费方用 Debug 构建时 third_lib.cmake 会自动退让到 _release）。
 
 on:
   push:
@@ -40,40 +46,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # ---- Windows: clang-cl ----
+          # ---- Windows: clang-cl（MSVC ABI，debug/release 必须分开出包）----
           - os: windows-latest
             preset: win_clang_cl_release
             compiler: clang
           - os: windows-latest
             preset: win_clang_cl_debug
             compiler: clang
-          # ---- Windows: MinGW ----
+          # ---- Windows: MinGW（ABI 不分叉，只出 release）----
           - os: windows-latest
             preset: win_mingw_release
             compiler: mingw
-          - os: windows-latest
-            preset: win_mingw_debug
-            compiler: mingw
-          # ---- Linux: gcc ----
+          # ---- Linux: gcc（ABI 不分叉，只出 release）----
           - os: ubuntu-latest
             preset: linux_gnu_release
             compiler: gcc
-          - os: ubuntu-latest
-            preset: linux_gnu_debug
-            compiler: gcc
-          # ---- Linux: clang ----
+          # ---- Linux: clang（ABI 不分叉，只出 release）----
           - os: ubuntu-latest
             preset: linux_clang_release
             compiler: clang
-          - os: ubuntu-latest
-            preset: linux_clang_debug
-            compiler: clang
-          # ---- macOS: clang ----
+          # ---- macOS: clang（ABI 不分叉，只出 release）----
           - os: macos-15
             preset: darwin_clang_release
-            compiler: clang
-          - os: macos-15
-            preset: darwin_clang_debug
             compiler: clang
 
     steps:

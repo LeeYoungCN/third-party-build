@@ -20,6 +20,10 @@
 #   2. 如果根目录下是"多预设"（<root>/<preset>/cmake/），按消费方**自己的**编译器/构建类型
 #      自动选择预设（MSVC→msvc_x64_*、clang-cl→win_clang_cl_*、MinGW→win_mingw_*、
 #      Linux GNU→linux_gnu_*…），无需消费方定义 CMAKE_PRESET；
+#      构建类型不匹配时的退让规则：
+#        - MSVC ABI（msvc_* / win_clang_cl_* / win_clang_msvc_*）不允许退让（/MDd 与 /MD 不兼容）；
+#        - MinGW / Linux / macOS 的 Debug 与 Release ABI 相同（Debug 只多 -g），
+#          所以只有 _release 包时 Debug 消费方会退让到 _release，并打印原因；
 #   3. 设置 legacy 变量（CJSON_PATH/CJSON_INC_PATH/... 、GTEST_*），
 #      与旧的 <name>.cmake 片段保持兼容；
 #   4. 建立 imported target：third_lib::cjson（也可直接用 cJSON 自带的 find_package），
@@ -77,6 +81,20 @@ function(_third_lib_preset_kind out_var)
     else()
         set(${out_var} "_release" PARENT_SCOPE)
     endif()
+endfunction()
+
+# 该编译器族的 debug/release 产物是否 ABI 不兼容（不能互相顶替）。
+#   MSVC ABI（cl.exe / clang-cl / clang+MSVC）：Debug 用 /MDd + _ITERATOR_DEBUG_LEVEL=2，
+#   Release 用 /MD，混用时 MSVC 链接器直接报 LNK2038，因此必须用与构建类型一致的包；
+#   MinGW / Linux / macOS：Debug 只多 -g（libstdc++ 运行时相同），ABI 不分叉，可以退让。
+function(_third_lib_preset_msvc_abi family out_var)
+    set(_msvc_abi FALSE)
+    if (family MATCHES "^msvc_"
+            OR family STREQUAL "win_clang_cl"
+            OR family STREQUAL "win_clang_msvc")
+        set(_msvc_abi TRUE)
+    endif()
+    set(${out_var} ${_msvc_abi} PARENT_SCOPE)
 endfunction()
 
 ########## 定位包根目录 ##########
@@ -140,29 +158,28 @@ if (_third_lib_preset_candidates)
         else()
         _third_lib_preset_family(_third_lib_family)
         _third_lib_preset_kind(_third_lib_kind)
+        _third_lib_preset_msvc_abi("${_third_lib_family}" _third_lib_family_msvc_abi)
         set(_third_lib_wanted "${_third_lib_family}${_third_lib_kind}")
 
         if (_third_lib_wanted IN_LIST _third_lib_preset_candidates)
             set(_third_lib_selected "${_third_lib_wanted}")
+            set(_third_lib_reason "按编译器/构建类型精确匹配")
+        elseif (_third_lib_family_msvc_abi)
+            # MSVC ABI 的 Debug/Release 包不能互用，不允许跨构建类型退让。
+            message(FATAL_ERROR
+                "third_lib: ${_third_lib_family} 属于 MSVC ABI，Debug(/MDd) 与 Release(/MD) 的预编译包"
+                "不能互相顶替，需要 [${_third_lib_wanted}]，但 [${THIRD_LIB_ROOT}] 下只有："
+                "${_third_lib_preset_candidates}。\n"
+                "请先构建该预设（cmake --preset ${_third_lib_wanted}），"
+                "或用 set(THIRD_LIB_PRESET <preset>) 显式指定并自行承担混用风险。")
         else()
-            # 退让顺序：同族同构建类型 → 同族任意 → 同构建类型任意 → 唯一候选
+            # 非 MSVC ABI：同族任意 → 同构建类型任意 → 唯一候选
             foreach(_third_lib_candidate IN LISTS _third_lib_preset_candidates)
-                if (_third_lib_candidate MATCHES "^${_third_lib_family}(_debug|_release)$")
-                    string(REGEX REPLACE ".*(_debug|_release)$" "\\1" _third_lib_candidate_kind "${_third_lib_candidate}")
-                    if (_third_lib_candidate_kind STREQUAL _third_lib_kind)
-                        set(_third_lib_selected "${_third_lib_candidate}")
-                        break()
-                    endif()
+                if (_third_lib_candidate MATCHES "^${_third_lib_family}_")
+                    set(_third_lib_selected "${_third_lib_candidate}")
+                    break()
                 endif()
             endforeach()
-            if (NOT _third_lib_selected)
-                foreach(_third_lib_candidate IN LISTS _third_lib_preset_candidates)
-                    if (_third_lib_candidate MATCHES "^${_third_lib_family}_")
-                        set(_third_lib_selected "${_third_lib_candidate}")
-                        break()
-                    endif()
-                endforeach()
-            endif()
             if (NOT _third_lib_selected)
                 foreach(_third_lib_candidate IN LISTS _third_lib_preset_candidates)
                     if (_third_lib_candidate MATCHES "${_third_lib_kind}$")
@@ -177,11 +194,12 @@ if (_third_lib_preset_candidates)
                     set(_third_lib_selected "${_third_lib_preset_candidates}")
                 endif()
             endif()
-        endif()
-
             if (_third_lib_selected)
-                set(_third_lib_reason "按编译器/构建类型推断 ${_third_lib_wanted}")
+                string(CONCAT _third_lib_reason
+                    "退让：${_third_lib_wanted} 不存在；该编译器族 Debug/Release ABI 相同"
+                    "（Debug 只多 -g），改用 ${_third_lib_selected}")
             endif()
+        endif()
         endif()
     endif()
 
