@@ -123,6 +123,9 @@ git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 12
 | googletest | https://github.com/google/googletest.git | `v1.18.0`（仅 gtest，`BUILD_GMOCK=OFF`） |
 
 > `utils` 与 `mockcpp` 已移除：origin 不再使用它们（origin 只从 `third_party/<preset>/googletest` 取 gtest）。
+>
+> cJSON 目前也没有消费方（origin 源码里没有引用），但它体积小（每个预设约 200KB）、用途广，
+> 保留备用：消费方需要时 `third_lib_add_package(cjson)` 即可接入，无需再补 `external_project` 与 shim。
 
 `code/<repo>/CMakeLists.txt` 存在时直接使用该本地源码目录，不存在时才 `git clone`
 （便于离线/内网改源码调试）。
