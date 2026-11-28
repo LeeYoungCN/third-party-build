@@ -113,7 +113,7 @@ git clone https://github.com/google/googletest.git code/googletest
 
 | 仓库 | 当前版本 | 文件 |
 | --- | --- | --- |
-| cJSON | `v1.7.15` | `cmake/external_project/cjson.cmake` |
+| cJSON | `v1.7.19` | `cmake/external_project/cjson.cmake` |
 | googletest | `v1.18.0`（`BUILD_GMOCK=OFF`，只装 gtest） | `cmake/external_project/googletest.cmake` |
 
 改完重新 `--configure --build --install` 该预设，然后按第 3、5 节刷新/打包。

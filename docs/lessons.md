@@ -470,7 +470,8 @@
 
 **根因**
 - GTest 的 `GTestTargets.cmake` 用 `get_filename_component(_IMPORT_PREFIX "${CMAKE_CURRENT_LIST_FILE}" PATH)`
-  三级回推前缀，是**可重定位**的导出；cJSON 1.7.15 的 `cjson.cmake` 把构建机绝对路径写死
+  三级回推前缀，是**可重定位**的导出；cJSON（1.7.15 与升级后的 1.7.19 都一样）的 `cjson.cmake`
+  把构建机绝对路径写死
   （每个预设 7 处 `E:/Program/third_lib/...`），一旦目录被拷到别处（origin 的 `third_party/<preset>`）就断。
 - 判断标准不是"这个库有没有 `*Config.cmake`"，而是"它的导出是否用 `_IMPORT_PREFIX` 相对定位"。
 
@@ -497,5 +498,70 @@
 **关联**
 - `cmake/external_project/googletest.cmake`、`cmake/config/third_lib.cmake`、`CMakeLists.txt`、
   `script/refresh_config_file.sh`、`docs/usage.md` 第 1/4 节、`README.md` 版本表。
+
+## 2026-11-28 顶层漏掉 `external_project/*.cmake` 的 include 循环：configure 成功但 build 空转
+
+**现象**
+- `cmake --preset msvc_x64_release` 正常打印摘要、`Configuring done`；
+- 但 `cmake --build out/build/msvc_x64_release --target cjson` 报
+  `ninja: error: unknown target 'cjson', did you mean 'clean'?`，`--target all` 也不编译任何三方仓。
+
+**根因**
+- 重写顶层 `CMakeLists.txt` 时保留了 `set(THIRD_LIB_EXTERNAL_PROJECTS cjson googletest)`，
+  却漏了真正去 `include()` 这些文件的循环；`THIRD_LIB_EXTERNAL_PROJECTS` 当时只用于打印摘要，
+  于是 configure 完全正常、build 阶段一个 ExternalProject 目标都没有。
+- 之所以长期没被发现：验证只做到 configure（`cmake --preset ... 2>&1 | grep Configuring done`），
+  从未跑过 `--build`；`release/` 里的产物是历史提交，不依赖本仓当前能否构建。
+
+**修复/规避**
+- `CMakeLists.txt` 末尾补回：
+
+  ```cmake
+  foreach(third_lib_repo IN LISTS THIRD_LIB_EXTERNAL_PROJECTS)
+      include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/external_project/${third_lib_repo}.cmake)
+  endforeach()
+  ```
+
+- 校验手段：`cmake --build <build-dir> --target help | grep -E 'cjson|googletest'`，
+  或直接 `--target <repo>` 看是否 unknown。改顶层 CMake 结构后**至少真跑一次 `--build`**。
+
+**验证方式**
+- 修复后 `out/upgrade.sh`（`msvc_x64_release` + 临时安装前缀 `out/verify/cjson-1.7.19`）：
+  `[8/8] Completed 'cjson'`，安装出 `cjson/{bin/cjson.dll,include/cjson/cJSON.h,lib/cjson.lib}`，
+  `CJSON_VERSION_PATCH 19`。
+
+**适用范围**
+- 本仓顶层 `CMakeLists.txt`；任何"声明了组件清单但用循环 include 展开"的 CMake 工程都适用。
+
+**关联**
+- `CMakeLists.txt` 末尾、`cmake/external_project/cjson.cmake`、`out/upgrade.sh`（一次性验证脚本，已删）。
+
+## 2026-11-28 cJSON 升级版本不能修复导出绝对路径：`install(EXPORT ... DESTINATION 绝对路径)` 的坑
+
+**现象**
+- cJSON 自带的 `cjson/lib/cmake/cJSON/cjson.cmake` 把 `_IMPORT_PREFIX` 写成构建机绝对路径，
+  拷到 `origin/third_party/<preset>` 或解压到别处后 `find_package(cJSON CONFIG)` 报
+  `The imported target "cjson" references the file ".../cjson.lib" but this file does not exist.`。
+
+**根因**
+- 上游 `CMakeLists.txt` 写 `install(EXPORT "${CJSON_LIB}" DESTINATION "${CMAKE_INSTALL_FULL_LIBDIR}/cmake/cJSON")`，
+  **绝对** DESTINATION 让 CMake 放弃"相对包位置"的生成方式，直接落绝对前缀；
+  最小工程对照实测：绝对 DESTINATION → `set(_IMPORT_PREFIX "<构建机绝对路径>")`；
+  相对 DESTINATION（`${CMAKE_INSTALL_LIBDIR}/cmake/rel`）→ `get_filename_component(_IMPORT_PREFIX "${CMAKE_CURRENT_LIST_FILE}" PATH)` ×4。
+- 已核实 v1.7.19 / master 的 CMakeLists 与 v1.7.15 相同，**升级版本无效**；
+  `INCLUDES DESTINATION ${CMAKE_INSTALL_FULL_INCLUDEDIR}` 还会把 `INTERFACE_INCLUDE_DIRECTORIES` 写死。
+
+**修复/规避**
+- 保留自研 `cmake/config/cjson.cmake`（只给头/库路径，由 `third_lib.cmake` 用 `find_library` 建 target），
+  或改为 `-DENABLE_TARGET_EXPORT=OFF` 后自建包配置；上游改相对 DESTINATION 才是根治（需 `PATCH_COMMAND`）。
+
+**验证方式**
+- `grep -n '_IMPORT_PREFIX' <prefix>/cjson/lib/cmake/cJSON/cjson.cmake`：出现绝对盘符即不可重定位。
+
+**适用范围**
+- 所有第三方库的"预编译产物搬到别处再 find_package"场景；不限于 cJSON。
+
+**关联**
+- `cmake/config/cjson.cmake`、`cmake/external_project/cjson.cmake`（`CJSON_GIT_TAG v1.7.19`）。
 
 

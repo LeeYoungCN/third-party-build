@@ -62,3 +62,10 @@ if (THIRD_LIB_TOP_LEVEL)
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/cmake/config/third_lib.cmake
             DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR})
 endif()
+
+# 三方仓清单 = include 顺序 = 构建顺序；每个文件用 ExternalProject_Add 定义同名 target。
+# 少了这一段，configure 会“成功”但 build 阶段没有任何三方仓目标。
+foreach(third_lib_repo IN LISTS THIRD_LIB_EXTERNAL_PROJECTS)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/external_project/${third_lib_repo}.cmake)
+endforeach()
+

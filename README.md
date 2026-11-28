@@ -119,7 +119,7 @@ git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 12
 
 | 仓库 | 地址 | 版本/分支 |
 | --- | --- | --- |
-| cJSON | https://github.com/DaveGamble/cJSON.git | `v1.7.15` |
+| cJSON | https://github.com/DaveGamble/cJSON.git | `v1.7.19` |
 | googletest | https://github.com/google/googletest.git | `v1.18.0`（仅 gtest，`BUILD_GMOCK=OFF`） |
 
 > `utils` 与 `mockcpp` 已移除：origin 不再使用它们（origin 只从 `third_party/<preset>/googletest` 取 gtest）。
