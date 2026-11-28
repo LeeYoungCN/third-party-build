@@ -1,4 +1,7 @@
 #!/usr/bin/bash
+# 三方库构建脚本：按 preset 配置 → 构建（ExternalProject 下载/编译）→ 安装到 release/<preset>。
+# 约定与 origin 的 script/cmake_tools.sh 对齐：同样的预设名、同样用 configure 生成的
+# <build>/third_lib_build.conf 回填参数（而不是在脚本里重复一份工具链/编译参数表）。
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -18,25 +21,22 @@ cd "${ROOT_DIR}" || exit 1
 
 readonly BUILDCACHE_ROOT_DIR="${ROOT_DIR}/out/build"
 readonly INSTALL_ROOT_DIR="${ROOT_DIR}/release"
-readonly TOOLCHAIN_FILE_DIR="${ROOT_DIR}/cmake/toolchain_files"
+readonly TOOLCHAIN_FILE_DIR="${ROOT_DIR}/cmake/toolchains"
+readonly BUILD_CONFIG_NAME="third_lib_build.conf"
 
 arg_enable_clean=1
-arg_clean_type="all"
-
-arg_enable_build=1
-arg_target="all"
+# release/<preset> 是本工程提交到仓库的交付产物（origin 的 third_party/<preset> 是它的拷贝），
+# 默认只清构建缓存；要重新生成交付目录必须显式 --clean=install 或 --clean=all。
+arg_clean_type="build"
 
 arg_enable_configure=1
 arg_preset=""
 
+arg_enable_build=1
+arg_target="all"
+
 arg_enable_install=1
 arg_component="all"
-
-arg_enable_gtest=1
-arg_gtest_case="all"
-
-arg_enable_ctest=1
-arg_ctest_case="all"
 
 arg_enable_list_param=1
 
@@ -44,7 +44,6 @@ preset_array=("")
 
 cmake_source_dir="${ROOT_DIR}"
 cmake_build_dir=""
-cmake_test_runtime=""
 cmake_install_dir=""
 cmake_build_type=""
 cmake_toolchain_file=""
@@ -61,19 +60,23 @@ g_is_init_param=1
 function print_help() {
     echo "$(basename "$0") [options]"
     echo "Options:"
-    echo "    -c, --clean[=<clean-type>]         Clean build cache. Default clean all."
-    echo "                                       List all clean type: --clean=list"
-    echo ""
-    echo "    -p, --problem[=<problem-pefix>]    Set problem to build. Default build all problems."
-    echo "                                       Build all problems: --problem(default) or --problem=all"
-    echo "                                       List all problems:  --problem=list"
+    echo "    -c, --clean[=<clean-type>]         Clean build cache. Default clean build."
+    echo "                                       Types: build(default), install, all"
+    echo "                                       WARN: install/all 会删除 release/<preset> 交付目录"
     echo ""
     echo "    -s, --preset[=<preset-name>]       CMake configure preset."
-    echo "                                       Windows: win_clang_debug(default), win_clang_release, win_mingw_debug, win_mingw_release"
-    echo "                                       Linux:   linux_clang_debug(default), linux_clang_releas, linux_gnu_debug, linux_gnu_release"
-    echo "                                       Darwin:  darwin_clang_debug(default), darwin_clang_releas"
+    echo "                                       List all presets: --preset=list"
+    echo "                                       Windows: msvc_x64_debug(default), msvc_x64_release,"
+    echo "                                                msvc_x86_debug, msvc_x86_release,"
+    echo "                                                win_clang_cl_debug, win_clang_cl_release,"
+    echo "                                                win_clang_msvc_debug, win_clang_msvc_release,"
+    echo "                                                win_clang_mingw_debug, win_clang_mingw_release,"
+    echo "                                                win_mingw_debug, win_mingw_release"
+    echo "                                       Linux:   linux_clang_debug(default), linux_clang_release,"
+    echo "                                                linux_gnu_debug, linux_gnu_release"
+    echo "                                       Darwin:  darwin_clang_debug(default), darwin_clang_release"
     echo ""
-    echo "        --configure                    Run CMake configure by preset and problems."
+    echo "        --configure                    Run CMake configure by preset."
     echo ""
     echo "        --build[=<target-name>]        Run CMake build. Default build all targets."
     echo "                                       Build all targets:    --build(default) or --build=all"
@@ -81,16 +84,7 @@ function print_help() {
     echo ""
     echo "        --install[=<component>]        Run CMake install. Default install all."
     echo "                                       Install all components: --install(default) or --install=all"
-    echo "                                       List all component: --install=list"
-    echo ""
-    echo "        --gtest[=<gtest-case>]         Run all gtest test case:      --gtest"
-    echo "                                       Run target gtest test case:   --gtestr=<gtest-case>."
-    echo "                                       List all gtest case list:     --gtest=list."
-    echo ""
-    echo "        --ctest[=<ctest-case>]         Rerun ctest case TEST_ALL:    --ctest or --ctest=all"
-    echo "                                       Run target ctest case:        --ctest=<ctest-case>"
-    echo "                                       Run last failed ctest case:   --ctest=rerun"
-    echo "                                       List all gtest case:          --ctest=list"
+    echo "                                       List all component:     --install=list"
     echo ""
     echo "        --list                         List cmake configure param."
     echo ""
@@ -98,25 +92,30 @@ function print_help() {
 }
 
 function clean_env() {
-    local build_dir="${BUILDCACHE_ROOT_DIR}/${arg_preset}"
-    local install_dir="${INSTALL_ROOT_DIR}/${arg_preset}"
+    # 用解析后的 cmake_preset：未显式给 --preset 时清当前平台默认预设，
+    # 而不是把整个 out/build、release 目录删掉。
+    local build_dir="${BUILDCACHE_ROOT_DIR}/${cmake_preset}"
+    local install_dir="${INSTALL_ROOT_DIR}/${cmake_preset}"
 
     case "${arg_clean_type}" in
     all)
         rm_dir "${build_dir}"
+        print_log "Remove install dir [${install_dir}] (交付产物), 需要重新构建并 install。" warning
         rm_dir "${install_dir}"
         ;;
     build)
         rm_dir "${build_dir}"
         ;;
     install)
+        print_log "Remove install dir [${install_dir}] (交付产物), 需要重新构建并 install。" warning
         rm_dir "${install_dir}"
         ;;
     list)
-        echo "all(default), build, install"
+        echo "build(default), install, all"
         ;;
     *)
-        print_log "Invalid clean type: [${arg_clean_type}]"
+        print_log "Invalid clean type: [${arg_clean_type}]" error
+        exit 1
         ;;
     esac
 }
@@ -128,13 +127,17 @@ function list_cmake_configure_param_in_dir() {
     local NC='\033[0m'
 
     local build_dir="${1}"
-    local configure_param_cfg="${build_dir}/cmake_configure.conf"
+    local configure_param_cfg="${build_dir}/${BUILD_CONFIG_NAME}"
     if [ ! -e "${configure_param_cfg}" ]; then
         print_log "${configure_param_cfg} not exist." error
         return 1
     fi
     echo "----- ${build_dir} -----"
     while IFS= read -r line; do
+        [ -z "${line}" ] && continue
+        case "${line}" in
+        \#*) continue ;;
+        esac
         local key="${line%%=*}"
         local val="${line#*=}"
         local white_space="                              "
@@ -143,10 +146,10 @@ function list_cmake_configure_param_in_dir() {
 }
 
 function list_cmake_configure_param() {
-    if [ -n "${arg_preset}" ]; then
+    if [ -n "${arg_preset}" ] && [ "${arg_preset}" != "all" ]; then
         list_cmake_configure_param_in_dir "${cmake_build_dir}"
     else
-        find "${BUILDCACHE_ROOT_DIR}" -mindepth 1 -maxdepth 1 -type d -not -name '.*' -print0 |
+        find "${BUILDCACHE_ROOT_DIR}" -mindepth 1 -maxdepth 1 -type d -not -name '.*' -print0 2>/dev/null |
             while IFS= read -r -d '' dir; do
                 list_cmake_configure_param_in_dir "${dir}"
             done
@@ -154,15 +157,23 @@ function list_cmake_configure_param() {
 }
 
 function init_cmake_preset() {
+    # Git Bash(MSYS)/MinGW/Cygwin 的 uname 是 MINGW64_NT-*、MSYS_NT-*、CYGWIN_NT-*，
+    # 统一按 Windows 处理；WSL 的 uname 是 Linux，按 Linux 处理。
     os=$(uname -s)
-    if echo "${os}" | grep -q "MINGW"; then
+    case "${os}" in
+    MINGW* | MSYS* | CYGWIN*)
         os="Windows"
-    fi
+        ;;
+    esac
 
     case ${os} in
     Windows)
-        cmake_preset="win_clang_debug"
-        preset_array=("win_mingw_debug" "win_mingw_release" "win_clang_debug" "win_clang_release" "msvc_x64_debug" "msvc_x64_release")
+        cmake_preset="msvc_x64_debug"
+        preset_array=("msvc_x64_debug" "msvc_x64_release" "msvc_x86_debug" "msvc_x86_release"
+            "win_clang_cl_debug" "win_clang_cl_release"
+            "win_clang_msvc_debug" "win_clang_msvc_release"
+            "win_clang_mingw_debug" "win_clang_mingw_release"
+            "win_mingw_debug" "win_mingw_release")
         ;;
     Linux)
         cmake_preset="linux_clang_debug"
@@ -173,7 +184,7 @@ function init_cmake_preset() {
         preset_array=("darwin_clang_debug" "darwin_clang_release")
         ;;
     *)
-        print_log "os: ${os} error!"
+        print_log "os: ${os} error!" error
         exit 1
         ;;
     esac
@@ -188,92 +199,70 @@ function init_cmake_configure_param() {
     case "${os}" in
     Windows)
         case "${cmake_preset}" in
-        win_mingw_debug)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_mingw.cmake"
-            cmake_generator="MinGW Makefiles"
-            cmake_build_type="Debug"
-            ;;
-        win_mingw_release)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_mingw.cmake"
-            cmake_generator="MinGW Makefiles"
-            cmake_build_type="Release"
-            ;;
-        win_clang_debug)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_clang.cmake"
-            cmake_generator="Ninja"
-            cmake_build_type="Debug"
-            ;;
-        win_clang_release)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_clang.cmake"
-            cmake_generator="Ninja"
-            cmake_build_type="Release"
-            ;;
-        msvc_x64_debug)
+        msvc_x64_debug | msvc_x64_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_msvc.cmake"
             cmake_generator="Ninja"
-            cmake_build_type="Debug"
             env_param_file="${SCRIPT_DIR}/load_msvc_env.sh"
             ;;
-        msvc_x64_release)
+        msvc_x86_debug | msvc_x86_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_msvc.cmake"
             cmake_generator="Ninja"
-            cmake_build_type="Release"
+            ARCHITECTURE="x86"
             env_param_file="${SCRIPT_DIR}/load_msvc_env.sh"
+            ;;
+        win_clang_cl_debug | win_clang_cl_release)
+            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_clang_cl.cmake"
+            cmake_generator="Ninja"
+            ;;
+        win_clang_msvc_debug | win_clang_msvc_release)
+            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_clang_msvc.cmake"
+            cmake_generator="Ninja"
+            ;;
+        win_clang_mingw_debug | win_clang_mingw_release)
+            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_clang_mingw.cmake"
+            cmake_generator="MinGW Makefiles"
+            ;;
+        win_mingw_debug | win_mingw_release)
+            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_mingw.cmake"
+            cmake_generator="MinGW Makefiles"
             ;;
         *)
-            print_log "Preset: ${arg_preset} error!" error
+            print_log "Preset: ${cmake_preset} error!" error
             exit 1
             ;;
         esac
         ;;
     Linux)
         case "${cmake_preset}" in
-        linux_gnu_debug)
+        linux_gnu_debug | linux_gnu_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/linux_gnu.cmake"
             cmake_generator="Unix Makefiles"
-            cmake_build_type="Debug"
             ;;
-        linux_gnu_release)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/linux_gnu.cmake"
-            cmake_generator="Unix Makefiles"
-            cmake_build_type="Release"
-            ;;
-        linux_clang_debug)
+        linux_clang_debug | linux_clang_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/linux_clang.cmake"
             cmake_generator="Unix Makefiles"
-            cmake_build_type="Debug"
-            ;;
-        linux_clang_release)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/linux_clang.cmake"
-            cmake_generator="Unix Makefiles"
-            cmake_build_type="Release"
             ;;
         *)
-            print_log "Preset: ${arg_preset} error!" error
+            print_log "Preset: ${cmake_preset} error!" error
             exit 1
             ;;
         esac
         ;;
     Darwin)
-        case "${cmake_preset}" in
-        darwin_clang_debug)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/drawin_clang.cmake"
-            cmake_generator="Unix Makefiles"
-            cmake_build_type="Debug"
-            ;;
-        darwin_clang_release)
-            cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/drawin_clang.cmake"
-            cmake_generator="Unix Makefiles"
-            cmake_build_type="Release"
-            ;;
-        *)
-            print_log "Preset: ${arg_preset} error!" error
-            exit 1
-            ;;
-        esac
+        cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/darwin_clang.cmake"
+        cmake_generator="Unix Makefiles"
         ;;
     *)
         print_log "os: ${os} error!"
+        exit 1
+        ;;
+    esac
+
+    case "${cmake_preset}" in
+    *_debug) cmake_build_type="Debug" ;;
+    *_release) cmake_build_type="Release" ;;
+    *)
+        print_log "Preset: ${cmake_preset} error!" error
         exit 1
         ;;
     esac
@@ -297,7 +286,7 @@ function init_cmake_env() {
         print_log "[${cmake_preset}] CMake not configure." error
         exit 1
     fi
-    cmake_configure_param_cfg="${cmake_build_dir}/cmake_configure.conf"
+    cmake_configure_param_cfg="${cmake_build_dir}/${BUILD_CONFIG_NAME}"
 
     if [ -e "${cmake_configure_param_cfg}" ]; then
         # shellcheck disable=SC1090
@@ -305,6 +294,7 @@ function init_cmake_env() {
         g_is_init_param=0
     else
         print_log "${cmake_configure_param_cfg} not exist." error
+        exit 1
     fi
     if [ -n "${env_param_file}" ]; then
         # shellcheck disable=SC1090
@@ -354,12 +344,11 @@ function cmake_build() {
 function cmake_install() {
     init_cmake_env
 
-    readonly cmake_install_component=${arg_component}
+    readonly cmake_install_component="${arg_component}"
 
     case ${cmake_install_component} in
     list)
         cmake --build "${cmake_build_dir}" --target "list_install_components" -j4
-        return 0
         ;;
     all)
         if cmake --install "${cmake_build_dir}"; then
@@ -380,65 +369,10 @@ function cmake_install() {
     esac
 }
 
-function run_gtest() {
-    init_cmake_env
-    cmake_test_runtime="${cmake_build_dir}/bin/leetcode_test"
-    if [ ! -e "${cmake_test_runtime}" ]; then
-        print_log "Test runtime [${cmake_test_runtime}] not exist!" error
-        exit 1
-    fi
-
-    case "${arg_gtest_case}" in
-    list)
-        "${cmake_test_runtime}" --gtest_list_tests
-        ;;
-    all)
-        "${cmake_test_runtime}"
-        ;;
-    *)
-        "${cmake_test_runtime}" --gtest_filter="${arg_gtest_case}"
-        ;;
-    esac
-}
-
-function run_ctest() {
-    init_cmake_env
-    cmake_test_runtime="${cmake_build_dir}/bin/leetcode_test"
-    if [ ! -e "${cmake_test_runtime}" ]; then
-        print_log "Test runtime [${cmake_test_runtime}] not exist!" error
-        exit 1
-    fi
-
-    if [ -z "${arg_ctest_case}" ]; then
-        ctest --output-on-failure --test-dir "${cmake_build_dir}" -R "TEST_ALL"
-        return 0
-    fi
-
-    case "${arg_ctest_case}" in
-    list)
-        ctest --test-dir "${cmake_build_dir}" -N
-        ;;
-    rerun)
-        ctest --rerun-failed --output-on-failure --test-dir "${cmake_build_dir}"
-        ;;
-    all)
-        ctest --output-on-failure --test-dir "${cmake_build_dir}" -R "TEST_ALL"
-        ;;
-    *)
-        ctest --output-on-failure --test-dir "${cmake_build_dir}" -R "${arg_ctest_case}"
-        ;;
-    esac
-}
-
-function list_problem_prefix() {
-    local problem_list_file="${ROOT_DIR}/problem_list.md"
-    cat "${problem_list_file}"
-}
-
 function main() {
     if ! ARGS=$(
-        getopt -o c::p:s: \
-            --long clean::,install::,preset:,configure,build::,gtest::,ctest::,help,list \
+        getopt -o c::s: \
+            --long clean::,install::,preset:,configure,build::,help,list \
             -n "$0" -- "$@"
     ); then
         print_log "getopt failed." error
@@ -478,20 +412,6 @@ function main() {
             fi
             shift 2
             ;;
-        -t | --gtest)
-            arg_enable_gtest=0
-            if [ -n "${2}" ]; then
-                arg_gtest_case="${2}"
-            fi
-            shift 2
-            ;;
-        --ctest)
-            arg_enable_ctest=0
-            if [ -n "${2}" ]; then
-                arg_ctest_case="${2}"
-            fi
-            shift 2
-            ;;
         --list)
             arg_enable_list_param=0
             shift 1
@@ -513,21 +433,12 @@ function main() {
 
     readonly arg_enable_clean
     readonly arg_clean_type
-
     readonly arg_enable_configure
     readonly arg_preset
-
     readonly arg_enable_build
     readonly arg_target
-
     readonly arg_enable_install
     readonly arg_component
-
-    readonly arg_enable_gtest
-    readonly arg_gtest_case
-
-    readonly arg_enable_ctest
-    readonly arg_ctest_case
 
     init_cmake_preset
 
@@ -555,14 +466,6 @@ function main() {
 
     if [ ${arg_enable_install} -eq 0 ]; then
         cmake_install
-    fi
-
-    if [ ${arg_enable_gtest} -eq 0 ]; then
-        run_gtest
-    fi
-
-    if [ ${arg_enable_ctest} -eq 0 ]; then
-        run_ctest
     fi
 }
 

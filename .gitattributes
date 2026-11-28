@@ -1,0 +1,4 @@
+# 与 .editorconfig 一致：工作区统一 LF。
+# 本机 core.autocrlf=true，若不固定为 LF，shell/cmake 脚本 checkout 后变 CRLF，
+# 在 Git Bash 下 source 会报 $'\r': command not found。
+* text=auto eol=lf
