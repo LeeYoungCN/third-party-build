@@ -18,9 +18,14 @@ install(FILES ${UTILS_CONFIG_FILE}
         DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR}
         RENAME ${UTILS_INSTALL_FILE})
 
-if (EXISTS ${UTILS_SRC_DIR})
+# 本地源码目录（code/<repo>）里有 CMakeLists.txt 时直接用它；否则 git clone。
+# 注意：ExternalProject 要求必须给出下载方式，本地分支必须写 DOWNLOAD_COMMAND ""
+# （configure 阶段可能留下空目录，所以判据用 CMakeLists.txt 而不是目录本身）。
+if (EXISTS ${UTILS_SRC_DIR}/CMakeLists.txt)
     ExternalProject_Add(
         ${UTILS_NAME}
+
+        DOWNLOAD_COMMAND ""
 
         PREFIX ${UTILS_PREFIX_DIR}
         SOURCE_DIR ${UTILS_SRC_DIR}

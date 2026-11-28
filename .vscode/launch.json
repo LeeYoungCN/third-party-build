@@ -1,42 +1,6 @@
 {
-    // 使用 IntelliSense 了解相关属性。 
-    // 悬停以查看现有属性的描述。
-    // 欲了解更多信息，请访问: https://go.microsoft.com/fwlink/?linkid=830387
+    // 本工程只通过 ExternalProject 构建三方仓，没有可直接调试的本地可执行目标，
+    // 因此这里不再保留 launch 配置。调试三方仓请直接打开对应三方仓工程。
     "version": "0.2.0",
-    "configurations": [
-        {
-            "name": "MSVC",
-            "type": "cppvsdbg",
-            "request": "launch",
-            "program": "${workspaceFolder}/out/build/bin/leetcode_test.exe",
-            "args": [
-                "--gtest_filter=*"
-            ],
-            "cwd": "${workspaceFolder}",
-            "environment": [],
-            "externalConsole": false,
-            "stopAtEntry": false,
-        },
-        {
-            "name": "GNU",
-            "type": "cppdbg",
-            "request": "launch",
-            "program": "${workspaceFolder}/out/build/bin/leetcode_test",
-            "args": [],
-            "cwd": "${workspaceFolder}",
-            "environment": [],
-            "externalConsole": false,
-            "stopAtEntry": false,
-            "MIMode": "gdb",
-            "miDebuggerPath": "gdb",
-            "setupCommands": [
-                {
-                    "description": "Enable pretty-printing for gdb",
-                    "text": "-enable-pretty-printing",
-                    "ignoreFailures": true
-                }
-            ]
-        }
-    ],
-    "preLaunchTask": "CMake Build"
+    "configurations": []
 }

@@ -6,20 +6,6 @@
     },
     "tasks": [
         {
-            "label": "Clean",
-            "options": {
-                "cwd": "${workspaceFolder}/script/"
-            },
-            "command": "./cmake_tools.sh",
-            "args": [
-                "--clean"
-            ],
-            "detail": "根据makefile生成可执行文件和库文件",
-            "problemMatcher": [
-                "$gcc"
-            ]
-        },
-        {
             "label": "CMake Configure",
             "options": {
                 "cwd": "${workspaceFolder}/script/"
@@ -28,7 +14,7 @@
             "args": [
                 "--configure"
             ],
-            "detail": "根据makefile生成可执行文件和库文件",
+            "detail": "按预设配置 out/build/<preset>（生成 third_lib_build.conf）",
             "problemMatcher": [
                 "$gcc"
             ]
@@ -42,40 +28,79 @@
             "args": [
                 "--build"
             ],
-            "detail": "根据makefile生成可执行文件和库文件",
+            "detail": "构建全部 ExternalProject（cjson/googletest/utils）",
             "problemMatcher": [
                 "$gcc"
             ]
         },
         {
-            "label": "Run gtest",
+            "label": "CMake Install",
             "options": {
                 "cwd": "${workspaceFolder}/script/"
             },
             "command": "./cmake_tools.sh",
             "args": [
-                "--build",
-                "--gtest"
+                "--install"
             ],
-            "detail": "根据makefile生成可执行文件和库文件",
+            "detail": "安装到 release/<preset>（origin 的 third_party/<preset> 来源）",
+            "problemMatcher": []
+        },
+        {
+            "label": "Full Build (Configure + Build + Install)",
+            "options": {
+                "cwd": "${workspaceFolder}/script/"
+            },
+            "command": "./cmake_tools.sh",
+            "args": [
+                "--configure",
+                "--build",
+                "--install"
+            ],
+            "detail": "配置 + 构建 + 安装，一次生成 release/<preset>",
             "problemMatcher": [
                 "$gcc"
             ]
         },
         {
-            "label": "Run ctest",
+            "label": "Clean",
             "options": {
                 "cwd": "${workspaceFolder}/script/"
             },
             "command": "./cmake_tools.sh",
             "args": [
-                "--build",
-                "--ctest"
+                "--clean"
             ],
-            "detail": "根据makefile生成可执行文件和库文件",
-            "problemMatcher": [
-                "$gcc"
-            ]
+            "detail": "清理当前预设的 out/build/<preset>（release/<preset> 需 --clean=install）",
+            "problemMatcher": []
+        },
+        {
+            "label": "Package",
+            "options": {
+                "cwd": "${workspaceFolder}/script/"
+            },
+            "command": "./package.sh",
+            "args": [
+                "--preset",
+                "${input:packagePreset}",
+                "--tag",
+                "${input:packageTag}"
+            ],
+            "detail": "打包 release/<preset> 到 out/pkg/*.zip|tar.gz + .sha256",
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "packagePreset",
+            "type": "promptString",
+            "description": "要打包的预设（如 win_mingw_debug；列表见 ./cmake_tools.sh --preset=list）",
+            "default": "win_mingw_debug"
+        },
+        {
+            "id": "packageTag",
+            "type": "promptString",
+            "description": "包名里的 tag（如 v1.0.0，留空则用当天日期）",
+            "default": "v1.0.0"
         }
     ]
 }

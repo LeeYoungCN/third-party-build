@@ -6,24 +6,29 @@
             "hidden": true,
             "binaryDir": "${sourceDir}/out/build/${presetName}",
             "installDir": "${sourceDir}/release/${presetName}",
-            "description": "Project base config.",
+            "description": "Project base config. installDir 即 origin 的 third_party/<preset> 来源。",
             "cacheVariables": {
                 "CMAKE_PRESET": "${presetName}"
+            }
+        },
+        {
+            "name": "windows_base",
+            "hidden": true,
+            "inherits": "project_base",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
             }
         },
         {
             "name": "msvc_base",
             "hidden": true,
             "generator": "Ninja",
-            "inherits": "project_base",
+            "inherits": "windows_base",
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "cl.exe",
                 "CMAKE_CXX_COMPILER": "cl.exe"
-            },
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Windows"
             }
         },
         {
@@ -69,36 +74,32 @@
         {
             "name": "win_clang_base",
             "hidden": true,
-            "inherits": "project_base",
+            "inherits": "windows_base",
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "D:/Programs/LLVM_msvc/bin/clang.exe",
                 "CMAKE_CXX_COMPILER": "D:/Programs/LLVM_msvc/bin/clang++.exe"
-            },
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Windows"
             }
         },
         {
-            "name": "win_clang_mingw_base",
+            "name": "win_clang_cl_base",
             "hidden": true,
-            "inherits": "win_clang_base",
-            "generator": "MinGW Makefiles",
-            "toolchainFile": "${sourceDir}/cmake/toolchain_files/win_clang_mingw.cmake"
+            "generator": "Ninja",
+            "inherits": "windows_base",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/win_clang_cl.cmake",
+            "description": "clang-cl：编译器由工具链文件指定（需 clang >= 22 以匹配 MSVC STL 14.52）。"
         },
         {
-            "name": "win_clang_mingw_debug",
-            "displayName": "Clang MinGW Debug Configure",
-            "inherits": "win_clang_mingw_base",
+            "name": "win_clang_cl_debug",
+            "displayName": "Clang-Cl Debug Configure",
+            "inherits": "win_clang_cl_base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
             }
         },
         {
-            "name": "win_clang_mingw_release",
-            "displayName": "Clang MinGW Release Configure",
-            "inherits": "win_clang_mingw_base",
+            "name": "win_clang_cl_release",
+            "displayName": "Clang-Cl Release Configure",
+            "inherits": "win_clang_cl_base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
             }
@@ -108,7 +109,7 @@
             "hidden": true,
             "generator": "Ninja",
             "inherits": "win_clang_base",
-            "toolchainFile": "${sourceDir}/cmake/toolchain_files/win_clang_msvc.cmake"
+            "toolchainFile": "${sourceDir}/cmake/toolchains/win_clang_msvc.cmake"
         },
         {
             "name": "win_clang_msvc_debug",
@@ -127,24 +128,38 @@
             }
         },
         {
-            "name": "win_mingw_base",
+            "name": "win_clang_mingw_base",
             "hidden": true,
             "generator": "MinGW Makefiles",
-            "inherits": "project_base",
-            "toolchainFile": "${sourceDir}/cmake/toolchain_files/win_mingw.cmake",
+            "inherits": "win_clang_base",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/win_clang_mingw.cmake"
+        },
+        {
+            "name": "win_clang_mingw_debug",
+            "displayName": "Clang MinGW Debug Configure",
+            "inherits": "win_clang_mingw_base",
             "cacheVariables": {
-                "CMAKE_C_COMPILER": "gcc.exe",
-                "CMAKE_CXX_COMPILER": "g++.exe"
-            },
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Windows"
+                "CMAKE_BUILD_TYPE": "Debug"
             }
         },
         {
+            "name": "win_clang_mingw_release",
+            "displayName": "Clang MinGW Release Configure",
+            "inherits": "win_clang_mingw_base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "win_mingw_base",
+            "hidden": true,
+            "generator": "MinGW Makefiles",
+            "inherits": "windows_base",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/win_mingw.cmake"
+        },
+        {
             "name": "win_mingw_debug",
-            "displayName": "Mingw Debug Configure",
+            "displayName": "MinGW Debug Configure",
             "inherits": "win_mingw_base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
@@ -152,7 +167,7 @@
         },
         {
             "name": "win_mingw_release",
-            "displayName": "Mingw Release Configure",
+            "displayName": "MinGW Release Configure",
             "inherits": "win_mingw_base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
@@ -173,11 +188,7 @@
             "name": "linux_gnu_base",
             "hidden": true,
             "inherits": "linux_base",
-            "toolchainFile": "${sourceDir}/cmake/toolchain_files/linux_gnu.cmake",
-            "cacheVariables": {
-                "CMAKE_C_COMPILER": "/usr/bin/gcc",
-                "CMAKE_CXX_COMPILER": "/usr/bin/g++"
-            }
+            "toolchainFile": "${sourceDir}/cmake/toolchains/linux_gnu.cmake"
         },
         {
             "name": "linux_gnu_debug",
@@ -199,11 +210,7 @@
             "name": "linux_clang_base",
             "hidden": true,
             "inherits": "linux_base",
-            "toolchainFile": "${sourceDir}/cmake/toolchain_files/linux_clang.cmake",
-            "cacheVariables": {
-                "CMAKE_C_COMPILER": "clang",
-                "CMAKE_CXX_COMPILER": "clang++"
-            }
+            "toolchainFile": "${sourceDir}/cmake/toolchains/linux_clang.cmake"
         },
         {
             "name": "linux_clang_debug",
@@ -236,10 +243,7 @@
             "name": "darwin_clang_base",
             "hidden": true,
             "inherits": "darwin_base",
-            "cacheVariables": {
-                "CMAKE_C_COMPILER": "clang",
-                "CMAKE_CXX_COMPILER": "clang++"
-            }
+            "toolchainFile": "${sourceDir}/cmake/toolchains/darwin_clang.cmake"
         },
         {
             "name": "darwin_clang_debug",
@@ -269,185 +273,113 @@
             "jobs": 4
         },
         {
-            "name": "windows_build_base",
-            "hidden": true,
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Windows"
-            },
-            "inherits": [
-                "project_build_base"
-            ]
-        },
-        {
             "name": "msvc_x64_debug_build",
             "configurePreset": "msvc_x64_debug",
             "displayName": "MSVC x64 Debug Build",
-            "description": "Build the MSVC x64 Debug target.",
-            "inherits": [
-                "project_build_base",
-                "windows_build_base"
-            ]
+            "description": "Build all ExternalProjects, then install into release/<preset>.",
+            "inherits": "project_build_base"
         },
         {
             "name": "msvc_x64_release_build",
             "configurePreset": "msvc_x64_release",
             "displayName": "MSVC x64 Release Build",
-            "description": "Build the MSVC x64 Release target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "msvc_x86_debug_build",
             "configurePreset": "msvc_x86_debug",
             "displayName": "MSVC x86 Debug Build",
-            "description": "Build the MSVC x86 Debug target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "msvc_x86_release_build",
             "configurePreset": "msvc_x86_release",
             "displayName": "MSVC x86 Release Build",
-            "description": "Build the MSVC x86 Release target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
+        },
+        {
+            "name": "win_clang_cl_debug_build",
+            "configurePreset": "win_clang_cl_debug",
+            "displayName": "Clang-Cl Debug Build",
+            "inherits": "project_build_base"
+        },
+        {
+            "name": "win_clang_cl_release_build",
+            "configurePreset": "win_clang_cl_release",
+            "displayName": "Clang-Cl Release Build",
+            "inherits": "project_build_base"
         },
         {
             "name": "win_clang_msvc_debug_build",
             "configurePreset": "win_clang_msvc_debug",
             "displayName": "Clang MSVC Debug Build",
-            "description": "Build the Clang Debug target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "win_clang_msvc_release_build",
             "configurePreset": "win_clang_msvc_release",
             "displayName": "Clang MSVC Release Build",
-            "description": "Build the Clang Release target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "win_clang_mingw_debug_build",
             "configurePreset": "win_clang_mingw_debug",
             "displayName": "Clang MinGW Debug Build",
-            "description": "Build the Clang MinGW Debug target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "win_clang_mingw_release_build",
             "configurePreset": "win_clang_mingw_release",
             "displayName": "Clang MinGW Release Build",
-            "description": "Build the Clang MinGW Release target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "win_mingw_debug_build",
             "configurePreset": "win_mingw_debug",
             "displayName": "MinGW Debug Build",
-            "description": "Build the MinGW Debug target.",
-            "inherits": [
-                "windows_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "win_mingw_release_build",
             "configurePreset": "win_mingw_release",
             "displayName": "MinGW Release Build",
-            "description": "Build the MinGW Release target.",
-            "inherits": [
-                "windows_build_base"
-            ]
-        },
-        {
-            "name": "linux_build_base",
-            "hidden": true,
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Linux"
-            },
-            "inherits": [
-                "project_build_base"
-            ]
-        },
-        {
-            "name": "linux_clang_debug_build",
-            "configurePreset": "linux_clang_debug",
-            "displayName": "Linux Clang Debug Build",
-            "description": "Build the Linux Clang Debug target.",
-            "inherits": [
-                "linux_build_base"
-            ]
-        },
-        {
-            "name": "linux_clang_release_build",
-            "configurePreset": "linux_clang_release",
-            "displayName": "Linux Clang Release Build",
-            "description": "Build the Linux Clang Release target.",
-            "inherits": [
-                "linux_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "linux_gnu_debug_build",
             "configurePreset": "linux_gnu_debug",
             "displayName": "Linux GNU Debug Build",
-            "description": "Build the Linux GNU Debug target.",
-            "inherits": [
-                "linux_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "linux_gnu_release_build",
             "configurePreset": "linux_gnu_release",
             "displayName": "Linux GNU Release Build",
-            "description": "Build the Linux GNU Release target.",
-            "inherits": [
-                "linux_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
-            "name": "darwin_build_base",
-            "hidden": true,
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Darwin"
-            },
-            "inherits": [
-                "project_build_base"
-            ]
+            "name": "linux_clang_debug_build",
+            "configurePreset": "linux_clang_debug",
+            "displayName": "Linux Clang Debug Build",
+            "inherits": "project_build_base"
+        },
+        {
+            "name": "linux_clang_release_build",
+            "configurePreset": "linux_clang_release",
+            "displayName": "Linux Clang Release Build",
+            "inherits": "project_build_base"
         },
         {
             "name": "darwin_clang_debug_build",
             "configurePreset": "darwin_clang_debug",
             "displayName": "Darwin Clang Debug Build",
-            "description": "Build the Darwin Clang Debug target.",
-            "inherits": [
-                "darwin_build_base"
-            ]
+            "inherits": "project_build_base"
         },
         {
             "name": "darwin_clang_release_build",
             "configurePreset": "darwin_clang_release",
             "displayName": "Darwin Clang Release Build",
-            "description": "Build the Darwin Clang Release target.",
-            "inherits": [
-                "darwin_build_base"
-            ]
+            "inherits": "project_build_base"
         }
     ]
 }
