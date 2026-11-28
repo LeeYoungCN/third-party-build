@@ -1,5 +1,41 @@
 # 经验记录
 
+## 2026-11-28 CI 里 vcvars 的 arch 必须跟着 preset 走：x86 预设不能用 x64 环境
+
+**现象**
+- `build-release.yml` 里 `ilammy/msvc-dev-cmd` 固定写 `arch: x64`，而矩阵同时包含 `msvc_x86_debug` /
+  `msvc_x86_release`。这两项会拿到 `Hostx64/x64` 的 `cl.exe` 与 x64 的 `INCLUDE`/`LIB`，产物要么直接
+  报机器类型冲突（`LNK1112: module machine type 'x64' conflicts with target machine type 'x86'`），
+  要么静默编出 x64 库却被贴上 `msvc_x86_release` 的包名发出去。
+
+**根因**
+- `CMakePresets.json` 里 `msvc_x86_debug` 写的是 `"architecture": { "value": "x86", "strategy": "external" }`。
+  `strategy: external` 的含义是“架构由外部环境决定”，CMake 不会自己注入 `-m32`；Ninja 生成器也不加载
+  `vcvars`。所以目标架构**只**由进程里 `cl.exe` 的版本（`Hostx64/x64` 还是 `Hostx64/x86`）和
+  `INCLUDE`/`LIB` 决定，写死 `arch: x64` 就等于把 x86 预设按 x64 编。
+
+**修复/规避**
+- 矩阵给每个 `msvc_*` 项显式写 `arch`（`msvc_x64_*` → `x64`，`msvc_x86_*` → `x86`），
+  step 用 `arch: ${{ matrix.arch || 'x64' }}`，漏写时退回 x64 而不是传空值。
+- 本地等价开关是 `export ARCHITECTURE=x86` 后再 `source script/load_msvc_env.sh`。
+- 判断某个预设是不是“架构外部决定”，看 `CMakePresets.json` 里该预设的 `architecture.strategy`。
+
+**验证**
+- `yaml.safe_load` 解析 workflow：矩阵 10 项，4 个 msvc 项的 `arch` 为 `x64/x64/x86/x86`，与 preset 名一致；
+  build job 13 个 step 不变。
+- 本地 `ARCHITECTURE=x86 source script/load_msvc_env.sh` 后 `cl` 输出 `Version 19.52.37029 for x86`。
+- CI 侧真实效果待下次推 tag 确认（未跑 CI）。
+
+**适用范围**
+- 所有“用 Ninja + `architecture.strategy=external` 的 CMake preset，靠 vcvars/环境变量决定目标架构”的组合
+  （Windows MSVC 与 clang-cl 同理）。不适用于 Visual Studio 生成器：那时架构由 `-A`/`CMAKE_GENERATOR_PLATFORM`
+  显式给出，环境里 `HOST` 与 `TARGET` 可以不同。
+
+**关联**
+- 提交：`ci: vcvars 的 arch 由矩阵显式指定，修复 x86 预设按 x64 构建`
+  （`.github/workflows/build-release.yml`、`README.md`、`docs/usage.md`、`CHANGELOG.md`）
+- 相关经验：“CI 里不要 `source load_msvc_env.sh`”、“`load_msvc_env.sh` 里写 `readonly` …”
+
 ## 2026-11-28 重发同一个 tag：`action-gh-release` 不会删旧附件，必须先删 Release
 
 **现象**
