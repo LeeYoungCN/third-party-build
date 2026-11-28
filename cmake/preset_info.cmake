@@ -28,15 +28,15 @@ if (NOT CMAKE_PRESET)
                 set(RAW_CMAKE_PRESET "Win_Clang_MSVC_${CMAKE_BUILD_TYPE}")
             else()
                 message(FATAL_ERROR
-                    "无法推断 CMAKE_PRESET：Clang 的 target 未知（'${_origin_clang_target}'）。"
-                    "请显式指定 -DCMAKE_PRESET=<preset>")
+                    "Cannot infer CMAKE_PRESET: unknown Clang target ('${_origin_clang_target}'). "
+                    "Pass -DCMAKE_PRESET=<preset> explicitly.")
             endif()
         elseif (MINGW)
             set(RAW_CMAKE_PRESET "Win_MinGW_${CMAKE_BUILD_TYPE}")
         else()
             message(FATAL_ERROR
-                "无法推断 CMAKE_PRESET：未知编译器 '${CMAKE_CXX_COMPILER_ID}'。"
-                "请显式指定 -DCMAKE_PRESET=<preset>")
+                "Cannot infer CMAKE_PRESET: unknown compiler '${CMAKE_CXX_COMPILER_ID}'. "
+                "Pass -DCMAKE_PRESET=<preset> explicitly.")
         endif()
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -45,8 +45,8 @@ if (NOT CMAKE_PRESET)
             set(RAW_CMAKE_PRESET "Linux_Clang_${CMAKE_BUILD_TYPE}")
         else()
             message(FATAL_ERROR
-                "无法推断 CMAKE_PRESET：未知编译器 '${CMAKE_CXX_COMPILER_ID}'。"
-                "请显式指定 -DCMAKE_PRESET=<preset>")
+                "Cannot infer CMAKE_PRESET: unknown compiler '${CMAKE_CXX_COMPILER_ID}' on Linux. "
+                "Pass -DCMAKE_PRESET=<preset> explicitly.")
         endif()
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

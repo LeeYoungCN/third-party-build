@@ -132,30 +132,19 @@ endif()
 
 if (_third_lib_preset_candidates)
     set(_third_lib_selected "")
-    set(_third_lib_reason "")
 
     if (THIRD_LIB_PRESET)
         if (THIRD_LIB_PRESET IN_LIST _third_lib_preset_candidates)
             set(_third_lib_selected "${THIRD_LIB_PRESET}")
-            set(_third_lib_reason "THIRD_LIB_PRESET 指定")
         else()
             message(FATAL_ERROR
-                "third_lib: THIRD_LIB_PRESET=[${THIRD_LIB_PRESET}] 不在 [${THIRD_LIB_ROOT}] 下。"
-                "可用预设：${_third_lib_preset_candidates}")
+                "third_lib: THIRD_LIB_PRESET=[${THIRD_LIB_PRESET}] not found under [${THIRD_LIB_ROOT}]. "
+                "Available presets: ${_third_lib_preset_candidates}")
         endif()
     else()
-        # 消费方自己已经有 CMAKE_PRESET（例如 origin 的 preset_info.cmake）时优先沿用，只读不改。
-        set(_third_lib_consumer_preset "")
-        if (CMAKE_PRESET)
-            if (CMAKE_PRESET IN_LIST _third_lib_preset_candidates)
-                set(_third_lib_consumer_preset "${CMAKE_PRESET}")
-            endif()
-        endif()
-
-        if (_third_lib_consumer_preset)
-            set(_third_lib_selected "${_third_lib_consumer_preset}")
-            set(_third_lib_reason "沿用消费方 CMAKE_PRESET")
-        else()
+        # 只看消费方的编译器与构建类型，不读 CMAKE_PRESET：
+        # 消费方的 CMAKE_PRESET 未必等于 third_lib 的预设名，也可能与实际构建类型矛盾
+        # （例如 -DCMAKE_PRESET=xxx_release 配 Debug），拿它选包会绕过 MSVC ABI 护栏。
         _third_lib_preset_family(_third_lib_family)
         _third_lib_preset_kind(_third_lib_kind)
         _third_lib_preset_msvc_abi("${_third_lib_family}" _third_lib_family_msvc_abi)
@@ -163,15 +152,14 @@ if (_third_lib_preset_candidates)
 
         if (_third_lib_wanted IN_LIST _third_lib_preset_candidates)
             set(_third_lib_selected "${_third_lib_wanted}")
-            set(_third_lib_reason "按编译器/构建类型精确匹配")
         elseif (_third_lib_family_msvc_abi)
             # MSVC ABI 的 Debug/Release 包不能互用，不允许跨构建类型退让。
             message(FATAL_ERROR
-                "third_lib: ${_third_lib_family} 属于 MSVC ABI，Debug(/MDd) 与 Release(/MD) 的预编译包"
-                "不能互相顶替，需要 [${_third_lib_wanted}]，但 [${THIRD_LIB_ROOT}] 下只有："
-                "${_third_lib_preset_candidates}。\n"
-                "请先构建该预设（cmake --preset ${_third_lib_wanted}），"
-                "或用 set(THIRD_LIB_PRESET <preset>) 显式指定并自行承担混用风险。")
+                "third_lib: ${_third_lib_family} uses the MSVC ABI, Debug(/MDd) and Release(/MD) "
+                "packages are not interchangeable. Need [${_third_lib_wanted}], but "
+                "[${THIRD_LIB_ROOT}] only has: ${_third_lib_preset_candidates}.\n"
+                "Build it first (cmake --preset ${_third_lib_wanted}) or set "
+                "THIRD_LIB_PRESET=<preset> explicitly and accept the mixing risk.")
         else()
             # 非 MSVC ABI：同族任意 → 同构建类型任意 → 唯一候选
             foreach(_third_lib_candidate IN LISTS _third_lib_preset_candidates)
@@ -194,26 +182,20 @@ if (_third_lib_preset_candidates)
                     set(_third_lib_selected "${_third_lib_preset_candidates}")
                 endif()
             endif()
-            if (_third_lib_selected)
-                string(CONCAT _third_lib_reason
-                    "退让：${_third_lib_wanted} 不存在；该编译器族 Debug/Release ABI 相同"
-                    "（Debug 只多 -g），改用 ${_third_lib_selected}")
-            endif()
-        endif()
         endif()
     endif()
 
     if (NOT _third_lib_selected)
         message(FATAL_ERROR
-            "third_lib: 无法在 [${THIRD_LIB_ROOT}] 下自动选择预设"
-            "（识别为 ${_third_lib_family} + ${_third_lib_kind}）。"
-            "可用预设：${_third_lib_preset_candidates}；"
-            "可显式指定：set(THIRD_LIB_PRESET <preset>)")
+            "third_lib: cannot select a preset under [${THIRD_LIB_ROOT}] "
+            "(detected ${_third_lib_family}${_third_lib_kind}). "
+            "Available presets: ${_third_lib_preset_candidates}. "
+            "Set THIRD_LIB_PRESET=<preset> to choose explicitly.")
     endif()
 
     set(THIRD_LIB_PRESET "${_third_lib_selected}")
     set(THIRD_LIB_ROOT "${THIRD_LIB_ROOT}/${THIRD_LIB_PRESET}")
-    message(STATUS "third_lib: 选择预设 ${THIRD_LIB_PRESET}（${_third_lib_reason}）-> ${THIRD_LIB_ROOT}")
+    message(STATUS "third_lib: ${THIRD_LIB_ROOT}")
 endif()
 
 # 兼容旧 shim 会读的变量名（后面的 legacy 变量也基于它）。
@@ -222,14 +204,15 @@ set(CMAKE_THIRD_PARTY_PATH "${THIRD_LIB_ROOT}")
 if (NOT EXISTS "${THIRD_LIB_ROOT}/cmake")
     set(_third_lib_hint "")
     if (NOT _third_lib_preset_candidates)
-        set(_third_lib_hint
-            " 目录下也没有 <preset>/cmake/ 子目录：请先把 third_lib 构建/解压到该位置，"
-            "或让 THIRD_LIB_ROOT 指向已有的预设目录。")
+        # 用 string(CONCAT) 拼接：set(var "a" "b") 会生成列表，打印时多带一个分号。
+        string(CONCAT _third_lib_hint
+            " It also has no <preset>/cmake/ subdirectory: build or unpack third_lib there first, "
+            "or point THIRD_LIB_ROOT at an existing preset directory.")
     endif()
     message(FATAL_ERROR
-        "third_lib: [${THIRD_LIB_ROOT}] 不是有效的包目录（缺少 cmake/ 子目录）。"
-        "请把 THIRD_LIB_ROOT 指向多预设父目录（如 third_party），或某个预设目录 / 解压后的包根目录。"
-        "${_third_lib_hint}")
+        "third_lib: [${THIRD_LIB_ROOT}] is not a package directory (no cmake/ subdirectory). "
+        "Point THIRD_LIB_ROOT at the multi-preset parent (e.g. third_party), a preset directory, "
+        "or an unpacked package root.${_third_lib_hint}")
 endif()
 
 ########## 可用包与 legacy 变量 ##########
@@ -254,8 +237,6 @@ if (EXISTS "${THIRD_LIB_ROOT}/googletest")
     set(GTEST_LIB_PATH "${GTEST_PATH}/lib")
     set(GTEST_LIB_NAME gtest)
 endif()
-
-message(STATUS "third_lib: root=${THIRD_LIB_ROOT} preset=${THIRD_LIB_PRESET} packages=${THIRD_LIB_AVAILABLE_PACKAGES}")
 
 ########## 内部工具 ##########
 
@@ -291,7 +272,7 @@ endfunction()
 function(_third_lib_add_imported_library target pkg_dir lib_name)
     _third_lib_find_library(_third_lib_lib "${pkg_dir}" "${lib_name}")
     if (NOT _third_lib_lib)
-        message(STATUS "third_lib: 跳过 [${lib_name}]（${pkg_dir}/lib 下没有）")
+        message(STATUS "third_lib: skip [${lib_name}] (no library under ${pkg_dir}/lib)")
         return()
     endif()
     _third_lib_find_runtime(_third_lib_runtime "${pkg_dir}" "${lib_name}")
@@ -319,9 +300,10 @@ function(_third_lib_add_cjson pkg_dir)
     endif()
     _third_lib_add_imported_library(third_lib::cjson "${pkg_dir}" cjson)
     if (NOT TARGET third_lib::cjson)
-        message(FATAL_ERROR "third_lib: cjson 库里没有可链接的库文件（${pkg_dir}/lib）。"
-            "库文件命名与编译器相关（MSVC 用 .lib，MinGW 用 .dll.a/.a），"
-            "请确认 THIRD_LIB_PRESET=${THIRD_LIB_PRESET} 与当前编译器/生成器匹配。")
+        message(FATAL_ERROR
+            "third_lib: no linkable cjson library under ${pkg_dir}/lib. "
+            "Library naming depends on the compiler (MSVC: .lib, MinGW: .dll.a/.a); "
+            "check that THIRD_LIB_PRESET=${THIRD_LIB_PRESET} matches the current compiler/generator.")
     endif()
 endfunction()
 
@@ -344,9 +326,10 @@ function(_third_lib_add_googletest pkg_dir)
     # 兜底：手工建 GTest::gtest / GTest::gtest_main，保持消费方写法不变。
     _third_lib_find_library(_third_lib_gtest_lib "${pkg_dir}" gtest)
     if (NOT _third_lib_gtest_lib)
-        message(FATAL_ERROR "third_lib: googletest 目录里没有 gtest 库（${pkg_dir}/lib）。"
-            "库文件命名与编译器相关（MSVC 用 .lib，MinGW 用 .dll.a/.a），"
-            "请确认 THIRD_LIB_PRESET=${THIRD_LIB_PRESET} 与当前编译器/生成器匹配。")
+        message(FATAL_ERROR
+            "third_lib: no gtest library under ${pkg_dir}/lib. "
+            "Library naming depends on the compiler (MSVC: .lib, MinGW: .dll.a/.a); "
+            "check that THIRD_LIB_PRESET=${THIRD_LIB_PRESET} matches the current compiler/generator.")
     endif()
 
     add_library(third_lib::gtest UNKNOWN IMPORTED)
@@ -379,8 +362,8 @@ endfunction()
 function(third_lib_add_package name)
     if (NOT EXISTS "${THIRD_LIB_ROOT}/${name}")
         message(FATAL_ERROR
-            "third_lib: 包 [${name}] 不存在：${THIRD_LIB_ROOT}/${name}。"
-            "可用包：${THIRD_LIB_AVAILABLE_PACKAGES}")
+            "third_lib: package [${name}] not found: ${THIRD_LIB_ROOT}/${name}. "
+            "Available: ${THIRD_LIB_AVAILABLE_PACKAGES}")
     endif()
 
     if (name STREQUAL "cjson")
@@ -388,7 +371,7 @@ function(third_lib_add_package name)
     elseif (name STREQUAL "googletest")
         _third_lib_add_googletest("${THIRD_LIB_ROOT}/googletest")
     else()
-        message(FATAL_ERROR "third_lib: 未知包 [${name}]，可用包：${THIRD_LIB_AVAILABLE_PACKAGES}")
+        message(FATAL_ERROR "third_lib: unknown package [${name}], available: ${THIRD_LIB_AVAILABLE_PACKAGES}")
     endif()
 endfunction()
 

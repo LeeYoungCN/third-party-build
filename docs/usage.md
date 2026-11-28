@@ -224,10 +224,13 @@ include 目录、Windows 上的 import lib 与 dll 都由脚本设置好，不�
 - **多预设父目录**（如 `third_party/`、`release/`）：按下面的顺序自动挑一个预设：
 
   1. 消费方显式设置 `THIRD_LIB_PRESET`；
-  2. 消费方自己已经定义了 `CMAKE_PRESET` 且该预设存在时，沿用（兼容 origin）；
-  3. 按消费方**自己的**编译器与构建类型推断完整预设名并精确命中（见下表）；
-  4. 同编译器族 + 同构建类型 → 同族任意 → 同构建类型任意 → 唯一候选；
-  5. 都不行则 `FATAL_ERROR`，并列出可用预设、提示用 `THIRD_LIB_PRESET` 指定。
+  2. 按消费方**自己的**编译器与构建类型推断完整预设名并精确命中（见下表）；
+  3. 同编译器族 + 同构建类型 → 同族任意 → 同构建类型任意 → 唯一候选；
+  4. 都不行则 `FATAL_ERROR`，并列出可用预设、提示用 `THIRD_LIB_PRESET` 指定。
+
+  > 脚本**不读**消费方的 `CMAKE_PRESET`：它未必等于 third_lib 的预设名，也可能与实际构建类型
+  > 矛盾（如 `-DCMAKE_PRESET=msvc_x64_release` 配 Debug），拿它选包会绕过 MSVC ABI 护栏。
+  > 想钉死预设请用 `THIRD_LIB_PRESET`。
 
 推断表（消费方的编译器/构建类型 → third_lib 预设）：
 
@@ -246,39 +249,44 @@ include 目录、Windows 上的 import lib 与 dll 都由脚本设置好，不�
 构建类型后缀：`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则（含空值、`Release`、
 `RelWithDebInfo`、`MinSizeRel`、多配置生成器的首个配置）→ `_release`。
 
-选中后会打印一行，便于排查：
+选中后只打印一行包目录路径，便于排查：
 
 ```text
--- third_lib: 选择预设 msvc_x64_release（按编译器/构建类型推断 msvc_x64_release）-> .../release/msvc_x64_release
+-- third_lib: E:/code/third_lib/release/msvc_x64_release
 ```
 
 其他开关：
 
 - `THIRD_LIB_AUTOLOAD=ON` 时，include 即加载全部包（等价于省略 `third_lib_add_packages()`）；
-- 脚本只写 `THIRD_LIB_PRESET`，不会去改消费方的 `CMAKE_PRESET`（仅当消费方本来就有该变量时才参考它）。
+- 脚本只写 `THIRD_LIB_PRESET`（选中结果），不改也不读消费方的 `CMAKE_PRESET`。
 - 注意：脚本选的是"同名预设"，**不会**替消费方切换编译器；用 MSVC 配置却指向 `win_mingw_release`
   时，`.dll.a` 与 `.lib` 的命名差异会让 `find_library` 找不到（报错里会说明这一点）。
 
-### origin 里的两种用法
+### origin 里的用法
 
-origin 现状（`src/CMakeLists.txt`）：只从 `third_party/<preset>/googletest` 取 gtest
-（`CMAKE_PREFIX_PATH` + `find_package(GTest QUIET)`，失败才走 `FetchContent`），不 include 本脚本。
-
-想省掉路径拼装时改成：
-
-```cmake
-# 顶层 CMakeLists.txt 已经定义了 CMAKE_THIRD_PARTY_PATH = <src>/third_party/<preset>
-include("${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake")
-third_lib_add_packages()                       # 或 third_lib_add_package(googletest)
-```
-
-更彻底一点，去掉 `/<preset>`（让脚本自己挑，origin 不需要 `CMAKE_PRESET`）：
+origin 现状：`CMakeLists.txt` 里给 `CMAKE_THIRD_PARTY_PATH` 兜底为 `<src>/third_party`，
+存在 `cmake/third_lib.cmake` 就 include；`src/CMakeLists.txt` 调 `third_lib_add_package(googletest)`
+（拿不到时才 `find_package(GTest QUIET)`，最后才 `FetchContent`）：
 
 ```cmake
-set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")   # 多预设父目录
-include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")        # 需要 third_party/cmake/third_lib.cmake
-third_lib_add_package(googletest)
+# origin/CMakeLists.txt（顶层）
+if (NOT CMAKE_THIRD_PARTY_PATH)
+    set(CMAKE_THIRD_PARTY_PATH "${PROJECT_SOURCE_DIR}/third_party" CACHE PATH "Default CMAKE_THIRD_PARTY_PATH third_party")
+endif()
+if (EXISTS "${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake")
+    include("${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake")
+endif()
 ```
+
+```cmake
+# origin/src/CMakeLists.txt
+if (COMMAND third_lib_add_package)
+    third_lib_add_package(googletest)
+endif()
+```
+
+`third_party/` 是多预设父目录（`third_party/cmake/third_lib.cmake` 由同步步骤带过去），
+脚本按 origin 的编译器与构建类型挑 `third_party/<preset>`，origin 不需要 `CMAKE_PRESET`。
 
 ### 运行期依赖
 
@@ -413,7 +421,7 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 
 **10）预设选错了 / 想固定某个预设**
 脚本按消费方编译器与构建类型推断；要覆盖就 `-DTHIRD_LIB_PRESET=<preset>`。
-如果消费方自己有 `CMAKE_PRESET` 且对应目录存在，脚本会沿用（只读不改）。
+消费方的 `CMAKE_PRESET` 不参与选择（它的命名与构建类型未必和 third_lib 一致）。
 
 ---
 

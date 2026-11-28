@@ -423,9 +423,13 @@
   clang-cl→`win_clang_cl`、Clang+MSVC ABI→`win_clang_msvc`、Clang+MinGW ABI→`win_clang_mingw`、
   MinGW→`win_mingw`、macOS→`darwin_clang`、Linux Clang→`linux_clang`、其余→`linux_gnu`）
   和 `_third_lib_preset_kind()`（`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则 `_release`）。
-- 多预设父目录的选择顺序：`THIRD_LIB_PRESET` 显式 → 消费方已有的 `CMAKE_PRESET`（只读不改）→
-  `族+类型` 精确命中 → 同族同类型 → 同族任意 → 同类型任意 → 唯一候选 → `FATAL_ERROR`
+- 多预设父目录的选择顺序：`THIRD_LIB_PRESET` 显式 → `族+类型` 精确命中 → 同族同类型 →
+  同族任意 → 同类型任意 → 唯一候选 → `FATAL_ERROR`
   （错误信息里列出可用预设并提示用 `THIRD_LIB_PRESET`）。
+- **不读消费方的 `CMAKE_PRESET`**（2026-11-28 修正）：origin 每套预设都会定义 `CMAKE_PRESET`，
+  早先版本优先沿用它，导致推断逻辑实际从不执行、日志还写成"沿用消费方 CMAKE_PRESET"，
+  看起来像消费方必须提供该变量；更糟的是 `-DCMAKE_PRESET=xxx_release` 配 `Debug` 时会
+  直接挑中 release 包，绕过下面的 MSVC ABI 护栏。现在只按编译器/构建类型推断，钉死预设用 `THIRD_LIB_PRESET`。
 - 多预设入口固定为 `<root>/cmake/third_lib.cmake`（`include()` 要求文件真实存在），
   `script/refresh_config_file.sh` 额外生成 `release/cmake/third_lib.cmake`。
 - `refresh_config_file.sh` 里遍历预设目录的 `find` 必须是 `-mindepth 2 -maxdepth 2`：
@@ -434,14 +438,18 @@
 
 **验证方式**
 - `-DTHIRD_LIB_ROOT=E:/code/third_lib/release` + `CMAKE_BUILD_TYPE=Release`（MSVC）→
-  `选择预设 msvc_x64_release（按编译器/构建类型推断）`；改 `Debug` → `msvc_x64_debug`；
-  `-DTHIRD_LIB_PRESET=msvc_x64_debug` → `（THIRD_LIB_PRESET 指定）`。
-- 单预设目录 `-DTHIRD_LIB_ROOT=<preset>` 仍直接使用，无推断日志。
+  `-- third_lib: <root>/msvc_x64_release`；改 `Debug` → `<root>/msvc_x64_debug`；
+  `-DTHIRD_LIB_PRESET=msvc_x64_debug` → `<root>/msvc_x64_debug`。
+- 单预设目录 `-DTHIRD_LIB_ROOT=<preset>` 仍直接使用，不打印选择行。
 - 解压 `third_lib-msvc_x64_release-*.zip` 后当根目录：configure/build 通过，`app.exe` 输出
   `ok {"v":1}`（dll 需在 `PATH` 或可执行目录）。
 - 写测试时注意：消费方 `CMakeLists.txt` 里若无条件 `set(THIRD_LIB_ROOT ...)`，
   会遮蔽命令行 `-DTHIRD_LIB_ROOT`（普通变量优先于 cache），测试应写
   `if (NOT THIRD_LIB_ROOT) set(...) endif()`。
+- 2026-11-28 修正后的验证（`cmake -P` 脚本模式，不依赖真实编译器）：
+  `MSVC=1 + CMAKE_BUILD_TYPE=Debug + CMAKE_PRESET=msvc_x64_release` → `-- third_lib: .../msvc_x64_debug`
+  （护栏生效）；`MSVC=0 + GNU + Debug + CMAKE_PRESET=win_mingw_debug` → `-- third_lib: .../win_mingw_release`
+  （退让，日志只给路径、不再解释原因）。origin 实配 `msvc_x64_debug` 也稳定输出该路径行。
 
 **适用范围**
 - 所有 `include()` 本接入脚本的消费方；`THIRD_LIB_PRESET` 可覆盖推断。
@@ -655,16 +663,16 @@
   + `linux_gnu_release` + `linux_clang_release` + `darwin_clang_release`。
 - `cmake/config/third_lib.cmake` 增加 `_third_lib_preset_msvc_abi()`：
   MSVC ABI 族缺少与构建类型一致的包时 **FATAL_ERROR**（提示先构建该预设，或显式
-  `THIRD_LIB_PRESET` 自行承担风险），非 MSVC ABI 族才允许"同族任意"退让，并在 STATUS 里
-  打印真实原因（`退让：win_mingw_debug 不存在；…改用 win_mingw_release`）。
+  `THIRD_LIB_PRESET` 自行承担风险），非 MSVC ABI 族才允许"同族任意"退让；日志只打印选中的
+  包目录（`third_lib: <path>`），报错文案全部英文（避免中文在不同代码页的 IDE/CI 日志里乱码）。
 - 注意 `set(var "a" "b")` 会生成列表（打印时多一个 `;`），拼提示语要用 `string(CONCAT ...)`。
 
 **验证方式**
 - 只有 `win_mingw_release` 的临时根 + gcc + `-DCMAKE_BUILD_TYPE=Debug`：
-  `third_lib: 选择预设 win_mingw_release（退让：…改用 win_mingw_release）`，链接运行成功。
+  `-- third_lib: E:/code/third_lib/release/win_mingw_release`，链接运行成功。
 - 只有 `msvc_x64_release` 的临时根 + cl.exe + Debug：按预期 FATAL_ERROR：
-  `third_lib: msvc_x64 属于 MSVC ABI，Debug(/MDd) 与 Release(/MD) 的预编译包不能互相顶替…`
-- 完整 `release/` + cl.exe：Debug → `msvc_x64_debug`，Release → `msvc_x64_release`（精确匹配）。
+  `third_lib: msvc_x64 uses the MSVC ABI, Debug(/MDd) and Release(/MD) packages are not interchangeable…`
+- 完整 `release/` + cl.exe：Debug → `third_lib: …/msvc_x64_debug`，Release → `third_lib: …/msvc_x64_release`。
 
 **适用范围**
 - 预编译三方库的分发策略（本项目 `release/<preset>` → 消费方 `third_party/<preset>`）。

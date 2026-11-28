@@ -107,7 +107,7 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256   # 校验
 - **为什么只有 MSVC ABI 出 debug 包**：`msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 在 Debug 下用
   `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用必然 LNK2038，必须双份；MinGW / Linux / macOS
   的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，所以只出 release。消费方用 Debug 构建时
-  `third_lib.cmake` 会自动退让到同族 `_release` 包并打印选择原因。
+  `third_lib.cmake` 会自动退让到同族 `_release` 包（配置日志只打印选中的包目录）。
 - **编译器准备**（仅 CI 步骤，跟 preset 无关）：
   - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
@@ -144,7 +144,7 @@ tag 的 CI 产物；**master push 只验证能构建，不回写**（避免二�
 
 非 MSVC ABI 的 debug 预设（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
 `linux_clang_debug`、`darwin_clang_debug`）**不再生成、也不再入库**：这些平台 Debug/Release ABI 相同，
-消费方用 Debug 构建时 `third_lib.cmake` 会自动退让到同族 `_release` 包并打印原因。预设本身仍保留在
+消费方用 Debug 构建时 `third_lib.cmake` 会自动退让到同族 `_release` 包。预设本身仍保留在
 `CMakePresets.json` 里，需要时可在本地构建。
 
 ## 第三方库版本
@@ -193,10 +193,13 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 - **包根目录解析顺序**：显式 `THIRD_LIB_ROOT` → 已定义的 `CMAKE_THIRD_PARTY_PATH` → 本文件所在目录的上一级。
 - **单预设目录**（`third_party/msvc_x64_release` 这类，目录名是预设名）：直接用。
 - **多预设父目录**（`third_party/`、`release/`）：自动挑预设，顺序 = `THIRD_LIB_PRESET` 显式指定 →
-  沿用消费方已有的 `CMAKE_PRESET` → 按消费方编译器/构建类型推断（MSVC x64 → `msvc_x64_*`、
-  clang-cl → `win_clang_cl_*`、MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`…，`CMAKE_BUILD_TYPE`
-  含 `debug` 取 `_debug`）→ 同族/同类型退让 → 唯一候选；都不行则报错并列出可用预设。
-  选中会打印 `third_lib: 选择预设 <p>（原因）`，脚本不会改消费方的 `CMAKE_PRESET`。
+  按消费方编译器/构建类型推断（MSVC x64 → `msvc_x64_*`、clang-cl → `win_clang_cl_*`、
+  MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`…，`CMAKE_BUILD_TYPE` 含 `debug` 取 `_debug`）
+  → 同族/同类型退让 → 唯一候选；都不行则报错并列出可用预设。
+  选中后只打印一行包目录：`third_lib: E:/code/third_lib/release/msvc_x64_release`。
+  **脚本不读消费方的 `CMAKE_PRESET`**：它未必等于 third_lib 的预设名，也可能与实际构建类型矛盾
+  （例如 `-DCMAKE_PRESET=xxx_release` 配 Debug），拿它选包会绕过 MSVC ABI 护栏；
+  需要钉死预设时用 `THIRD_LIB_PRESET`。
 - 多预设父目录要求 `<root>/cmake/third_lib.cmake` 存在：本仓由 `script/refresh_config_file.sh`
   生成 `release/cmake/third_lib.cmake`；同步到 origin 时拷成 `third_party/cmake/third_lib.cmake`。
 - 解压 GitHub Release 压缩包后，压缩包顶层就有 `cmake/third_lib.cmake`，
