@@ -25,8 +25,12 @@ endmacro()
 ####################################################################################
 include(CMakeFindDependencyMacro)
 if ()
-  set(THREADS_PREFER_PTHREAD_FLAG )
+  set(THREADS_PREFER_PTHREAD_FLAG TRUE)
   find_dependency(Threads)
+endif()
+if (OFF)
+  find_dependency(absl)
+  find_dependency(re2)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/GTestTargets.cmake")
