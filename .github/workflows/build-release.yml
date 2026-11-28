@@ -64,15 +64,19 @@ jobs:
           - os: windows-latest
             preset: msvc_x64_debug
             compiler: msvc
+            arch: x64
           - os: windows-latest
             preset: msvc_x64_release
             compiler: msvc
+            arch: x64
           - os: windows-latest
             preset: msvc_x86_debug
             compiler: msvc
+            arch: x86
           - os: windows-latest
             preset: msvc_x86_release
             compiler: msvc
+            arch: x86
           # ---- Linux: gcc（ABI 不分叉，只出 release）----
           - os: ubuntu-latest
             preset: linux_gnu_release
@@ -92,12 +96,15 @@ jobs:
 
       # msvc_* preset 用 cl.exe + Ninja，必须先把 vcvars 的 INCLUDE/LIB/PATH 导入进程；
       # ilammy 会把环境写进 GITHUB_ENV，后续 Configure/Build 步骤都能看到。
+      # arch 必须跟着 preset 走：msvc_x86_* 用 vcvars x86，否则会拿 x64 的 INCLUDE/LIB
+      # 去编 32 位目标（x86 预设是 architecture=external，架构完全由 vcvars 决定）。
       # 需要固定 VS 工具集时加 `toolset:`（例如 14.4x），否则用 runner 上最新的 VS。
       - name: Import MSVC environment (vcvars)
         if: matrix.compiler == 'msvc'
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: x64
+          # 矩阵里每个 msvc_* 项都要写 arch；漏写时退回 x64（默认 64 位），避免空值让 action 报错。
+          arch: ${{ matrix.arch || 'x64' }}
 
       - name: Set reusable strings
         id: strings

@@ -18,8 +18,9 @@ CI 会校验 tag 与版本号一致。
   `GTest::gtest`/`third_lib::gtest` 等 imported target。
 - `script/package.sh`：把 `release/<preset>` 打成 `out/pkg/third_lib-<preset>-v<版本>.zip|.tar.gz`
   （默认版本取 `THIRD_LIB_VERSION`）+ `.sha256`，包内附 `USAGE.md`。
-- `.github/workflows/build-release.yml`：6 个预设矩阵（`win_clang_cl_{debug,release}`、
-  `win_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`），
+- `.github/workflows/build-release.yml`：10 个预设矩阵（`win_clang_cl_{debug,release}`、
+  `win_mingw_release`、`msvc_x64_{debug,release}`、`msvc_x86_{debug,release}`、
+  `linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`），
   推 `v*` tag 时发 GitHub Release，并把安装树回写到 `release/`。
 - `script/load_msvc_env.sh`：用 `vswhere` 自动探测 VS/MSVC/Windows SDK，不再写死本机路径。
 - 文档：`README.md`、`docs/usage.md`（使用与接入）、`docs/lessons.md`（踩坑记录）。

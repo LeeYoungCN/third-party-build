@@ -52,7 +52,7 @@
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH`（CI 用 clang-cl，不需要） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；只有网络类错误自动重试，`non-fast-forward`、冲突、tag 已存在等需要人处理的错误立即退出 |
-| `.github/workflows/build-release.yml` | CI：6 个预设矩阵构建、打包；推 tag 时发 Release 并把安装树回写 `release/` |
+| `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包；推 tag 时发 Release 并把安装树回写 `release/` |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到已生成的 `release/*/cmake/`（并删除过期片段） |
 | `release/<preset>/` | 交付产物（入库），origin 的 `third_party/<preset>` 拷贝自这里 |
 | `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
@@ -109,7 +109,8 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256   # 校验
   （`<p>_build` 的 targets 含 `all` 与 `install`，安装前缀由 preset 的 `installDir` 决定），
   不调用 `script/cmake_tools.sh`。
 - **触发**：推 `v*` tag 时构建全部预设并发布 Release；push/PR 到 `master` 和手动 `workflow_dispatch` 只上传 artifacts。
-- **CI 预设**（6 个）：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
+- **CI 预设**（10 个）：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
+  `msvc_x64_debug`、`msvc_x64_release`、`msvc_x86_debug`、`msvc_x86_release`、
   `linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`。
 - **为什么只有 MSVC ABI 出 debug 包**：`msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 在 Debug 下用
   `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用必然 LNK2038，必须双份；MinGW / Linux / macOS
@@ -132,7 +133,7 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256   # 校验
 #    并同步更新 CHANGELOG.md
 # 2. 打同名 tag 并推送
 git tag v1.0.0
-git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 6 个包 + 对应 .sha256
+git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 10 个包 + 对应 .sha256
 ```
 
 CI 第一步会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.0.0` ↔ `1.0.0`），不一致直接失败，
@@ -141,7 +142,7 @@ CI 第一步会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.0.0` ↔ `1.0.0
 **Release 是幂等的**：`release` job 上传前会先 `gh release delete <tag> --yes` 删掉同名 Release
 （tag 本身保留）。所以挪 tag 后重推，得到的 Release 只包含本次构建的附件，不会残留旧文件。
 
-**推 tag 时回写 `release/`**：`publish` job 把 6 个 job 的安装树下载下来，`rsync -a --delete`
+**推 tag 时回写 `release/`**：`publish` job 把 10 个 job 的安装树下载下来，`rsync -a --delete`
 同步到 master 的 `release/<preset>/`，然后提交 `ci: refresh release artifacts for <tag> [skip ci]`
 （内容没变就跳过提交，`[skip ci]` 防止再触发一轮构建）。所以仓库里的 `release/` 始终等于最近一个
 tag 的 CI 产物；**master push 只验证能构建，不回写**（避免二进制产物把仓库历史撑大）。
@@ -156,7 +157,7 @@ tag 的 CI 产物；**master push 只验证能构建，不回写**（避免二�
 | `msvc_x64_debug`、`msvc_x64_release`、`msvc_x86_debug`、`msvc_x86_release` | 有 | 本地 `load_msvc_env.sh` + `cmake --preset` 构建后提交 |
 | `win_clang_msvc_debug`、`win_clang_msvc_release` | 有 | 同上（Clang + MSVC ABI 目标） |
 | `win_mingw_release`、`win_clang_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release` | 有 | 本地构建；CI 也会在 tag 时刷新 |
-| `win_clang_cl_debug`、`win_clang_cl_release` | 首次推 tag 后由 CI 生成 | CI（clang-cl 自己定位 MSVC） |
+| `win_clang_cl_debug`、`win_clang_cl_release` | 有 | CI 生成（clang-cl 自己定位 MSVC），推 tag 时刷新 |
 
 非 MSVC ABI 的 debug 预设（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
 `linux_clang_debug`、`darwin_clang_debug`）**不再生成、也不再入库**：这些平台 Debug/Release ABI 相同，
