@@ -1,0 +1,374 @@
+# 经验记录
+
+## 2026-11-28 third_lib 的 CMake 结构对齐 origin（重命名 + 组件裁剪）
+
+**现象**
+- `CMakeLists.txt` / `cmake/` 停留在旧 origin（LeetCode 时期）的结构：`toolchain_files/`、
+  `get_cmake_preset.cmake`、`cmake_configure_info.cmake` + `cmake_configure.conf`，
+  并且还带 `mockcpp`、`leetcode_test`、`--problem` 等已废弃内容。
+- 一次半成品改动把 origin 的 `build_config.conf` 机制搬了过来，但漏建
+  `build_config.conf.in`，脚本又还在 source `cmake_configure.conf`，配置阶段直接不可用。
+
+**根因**
+- third_lib 只在需要刷新三方库时才动，长期落后于 origin 的目录约定；两边机制同名不同物
+  （`cmake_configure.conf` vs `build_config.conf`）后，一次只搬一半就会断。
+
+**修复/规避**
+- 目录与文件名按 origin 改名：`cmake/toolchain_files/` → `cmake/toolchains/`；
+  `cmake/get_cmake_preset.cmake` → `cmake/preset_info.cmake`；
+  `cmake/cmake_configure_info.cmake` → `cmake/configure/configure_summary.cmake`；
+  `cmake/cmake_configure.conf.in` → `cmake/configure/build_config.conf.in`（生成
+  `out/build/<preset>/third_lib_build.conf`）。
+- 删除 `mockcpp`（`cmake/external_project/mockcpp.cmake`、`cmake/config/mockcpp.cmake`）：
+  origin 的源码与 `third_party/` 中都不再引用它。
+- `googletest` 加 `-DBUILD_GMOCK=OFF`、tag 固定 `v1.18.0`，与 origin `cmake/fetch_gtest.cmake` 一致。
+- `CMakePresets.json` 补齐 `win_clang_cl_debug/release`，18 个预设与 origin 的 `third_party/<preset>` 目录一一对应。
+- 顶层不再设置全局 warning/优化 flags（见下一条），三方仓选项一律走各自的 `CMAKE_ARGS`。
+
+**验证方式**
+- `cmake --list-presets`（JSON 与预设继承关系合法）、`bash -n script/cmake_tools.sh`；
+  `grep` 确认无 `toolchain_files`、`cmake_configure.conf`、`mockcpp` 残留。
+- 在 Git Bash 下实跑 `./script/cmake_tools.sh --configure --preset win_mingw_debug` 通过
+  （生成 `out/build/win_mingw_debug/third_lib_build.conf`）；未执行真实构建（未下载/编译三方库）。
+
+**适用范围**
+- `E:\code\third_lib`（Windows/Linux/Darwin，CMake ≥ 3.14）。
+- 不适用于 origin 本体；origin 用 `FetchContent`，不存在这里的 `ExternalProject` 路径变量。
+
+**关联**
+- 对齐说明与版本表见 `README.md`「与 origin 的对应关系」「第三方库版本」两节。
+
+## 2026-11-28 ExternalProject 子构建不继承父工程的编译 flags
+
+**现象**
+- 旧 `CMakeLists.txt` 里写了 `-Wall -Wextra -Wconversion -pedantic`、`-g3 -O0`、`-O3`、
+  `/MDd`，以及 `if (Clang AND WIN32) add_compile_options(--target=x86_64-pc-windows-msvc)`，
+  但这些设置对产出的三方库**实际没有任何作用**。
+
+**根因**
+- third_lib 顶层工程没有任何 `add_library`/`add_executable`，所有编译都发生在
+  `ExternalProject_Add` 拉起的**独立 CMake 子构建**里；子构建只接收 `CMAKE_ARGS` 和
+  `CMAKE_TOOLCHAIN_FILE`，父进程的 `add_compile_options` / `CMAKE_*_FLAGS` 不会传过去。
+  真正决定 `--target` 的是 `cmake/toolchains/*.cmake`。
+
+**修复/规避**
+- 顶层删掉这些"看起来生效、实际空转"的 flags；要影响某个三方仓就在
+  `cmake/external_project/<repo>.cmake` 的 `CMAKE_ARGS` 里显式传参（例如 cJSON 的
+  `-DENABLE_CUSTOM_COMPILER_FLAGS=OFF`）。
+
+**适用范围**
+- 所有用 `ExternalProject_Add` 聚合第三方库的工程；不适用于 `FetchContent`/`add_subdirectory`
+  （后者与父工程共享编译设置，flags 会继承）。
+
+## 2026-11-28 `--clean` 不带 `--preset` 时不要按空串拼路径
+
+**现象**
+- 旧脚本 `clean_env()` 用的是 `arg_preset`（用户原始输入）而不是解析后的 `cmake_preset`；
+  直接执行 `./cmake_tools.sh --clean` 时 `arg_preset` 为空，`rm_dir "${BUILDCACHE_ROOT_DIR}/"`
+  会把整个 `out/build/` 删掉。
+
+**根因**
+- `rm_dir` 对 `"out/build/"` 这种"目录前缀"是合法路径，`rm -rf` 不会报错。
+
+**修复/规避**
+- 删除/清理操作一律使用 `init_cmake_preset()` 解析后的 `cmake_preset`；新增类 `--clean` 的
+  破坏性命令时，先确认目标路径非空且比根目录深。
+
+**适用范围**
+- `script/cmake_tools.sh` 及同类"按预设清理"的脚本。
+
+## 2026-11-28 ExternalProject 本地源码分支必须写 `DOWNLOAD_COMMAND ""`
+
+**现象**
+- `cmake --preset win_mingw_debug` 报错退出，栈指向
+  `cmake/external_project/cjson.cmake:21 (ExternalProject_Add)`，提示需要 HG_REPOSITORY /
+  CVS_REPOSITORY 等下载方式之一。首次纯 configure 成功，再 configure 就失败。
+
+**根因**
+- `cjson.cmake` 用 `if (EXISTS ${CJSON_SRC_DIR})` 判断"本地源码"分支，分支里只有
+  `SOURCE_DIR`、没有下载命令；而 CMake configure 阶段会**创建** `${EXTERNAL_CODE_DIR}/cjson`
+  空目录，于是第二次 configure 走进本地分支，ExternalProject 找不到下载方式直接报错。
+- 本地源码分支也缺少 `DOWNLOAD_COMMAND ""`（ExternalProject 要求显式声明"不下载"）。
+
+**修复/规避**
+- 判据改成源码文件存在：`if (EXISTS ${X_SRC_DIR}/CMakeLists.txt)`；
+  cjson/googletest/utils 三个文件的本地分支都补 `DOWNLOAD_COMMAND ""`。
+
+**验证方式**
+- 删除 `code/` 后在 Git Bash 跑 `./script/cmake_tools.sh --configure --preset win_mingw_debug`，
+  连续 configure 均 `CMake configuration success`。
+
+**适用范围**
+- 本工程 `cmake/external_project/*.cmake`；`FetchContent` 场景无此问题。
+
+**关联**
+- `cmake/external_project/{cjson,googletest,utils}.cmake`。
+
+## 2026-11-28 shell 脚本 CRLF 会让 Git Bash source 直接失败
+
+**现象**
+- 在 Git Bash 里执行 `script/cmake_tools.sh` 报
+  `/mnt/e/code/third_lib/script/common_func.sh: line 2: $'\r': command not found`，
+  随后 `line 3: syntax error near unexpected token '$'{\r''`。
+
+**根因**
+- 本机 `core.autocrlf=true`，checkout 时把仓库里本为 LF 的脚本转成 CRLF；
+  bash 把 `\r` 当作命令的一部分（`.editorconfig` 要求 `end_of_line = lf`）。
+
+**修复/规避**
+- 三个脚本转回 LF（UTF-8 无 BOM），并新增 `.gitattributes`：`* text=auto eol=lf`，
+  让 checkout 不再按 `core.autocrlf` 转 CRLF。
+- 新增/修改 `.sh` 后检查换行符：`file script/*.sh` 或统计 CRLF 数量。
+
+**验证方式**
+- `bash -n` 无报错且 `./script/cmake_tools.sh --list`、`--configure` 正常执行。
+
+**适用范围**
+- 所有 Windows 上 checkout、又在 Git Bash/MSYS 下执行的 shell 脚本。
+
+**关联**
+- `script/{common_func,load_msvc_env,refresh_config_file}.sh`、`.gitattributes`、`.editorconfig`。
+
+## 2026-11-28 PATH 里的 `bash` 可能是 WSL，验证脚本要用 Git Bash
+
+**现象**
+- `bash script/cmake_tools.sh --configure --preset win_mingw_debug` 报
+  `Preset: win_mingw_debug error!`；`bash -x` 显示 `uname -s` 得到 `Linux`，
+  于是走了 Linux 预设表。
+
+**根因**
+- `Get-Command bash` 指向 `C:\windows\system32\bash.exe`（WSL），路径形如 `/mnt/e/...`，
+  不是 Git Bash 的 `MINGW64_NT-*` + `/e/...`。
+
+**修复/规避**
+- 脚本的 OS 判定改为 `case "${os}" in MINGW* | MSYS* | CYGWIN*) os="Windows"`（与 origin 一致）；
+  本机验证一律用 `D:/ProgramFiles/Git/bin/bash.exe`。
+
+**验证方式**
+- Git Bash 下 `--preset=list` 输出 12 个 Windows 预设，`--configure` 成功。
+
+**适用范围**
+- 本机（同时装了 WSL 与 Git Bash）；不影响纯 Linux 机器。
+
+**关联**
+- `script/cmake_tools.sh` 的 `init_cmake_preset()`。
+
+## 2026-11-28 `--clean` 默认值不要删入库的交付目录
+
+**现象**
+- 执行 `./script/cmake_tools.sh --clean --preset win_mingw_debug` 后
+  `release/win_mingw_debug/`（已提交进仓库的交付产物）被整目录删除，只能
+  `git checkout HEAD -- release/win_mingw_debug` 找回。
+
+**根因**
+- 旧语义照搬 origin：`INSTALL_ROOT_DIR=release`、`--clean` 默认类型 `all` 会同时删
+  build 与 install。origin 的 install 目录是 `out/install`（不入库），third_lib 的却是
+  `release/<preset>`（入库、origin 的 `third_party/<preset>` 拷贝自它）。
+
+**修复/规避**
+- 默认清理类型改为 `build`；`install` / `all` 保留但会先打 warning，
+  `--clean=list` 同步说明；README 快速开始补上三种用法。
+
+**验证方式**
+- `--clean --preset win_mingw_debug` 后 `release/win_mingw_debug` 仍存在；
+  `--clean=install` 才删除。
+
+**适用范围**
+- `script/cmake_tools.sh`；凡是"构建产物目录 = 入库交付目录"的工程都要注意这一点。
+
+**关联**
+- `script/cmake_tools.sh` 的 `clean_env()`、`arg_clean_type` 默认值。
+
+## 2026-11-28 MSVC 环境不要写死 VS 安装路径，用 `vswhere` 探测
+
+**现象**
+- `script/load_msvc_env.sh` 写死 `VS_PATH=/D/Program Files/Microsoft Visual Studio/2022/Professional`、
+  `MSVC_VERSION=14.44.35207`、`WIN_KITS_10=/D/Windows Kits/10`。本机 VS 实际装在
+  `/d/ProgramFiles/Microsoft Visual Studio/18/Community`（MSVC 14.52.37025），旧路径已不存在；
+  换到 GitHub `windows-latest` 上同样必然失败。
+
+**根因**
+- 写死路径 + 版本号只能对上一台机器；VS 升级（2022 → 18）、装到 D 盘、Community/Professional 差异都会让它失效。
+- 附带问题：`INCLUDE/LIB/LIBPATH` 是给 `cl.exe`（Windows 程序）读的，必须用 Windows 形式
+  `D:\...;D:\...`；用 MSYS 冒号拼接会把 `/d/...` 这种路径喂给 MSVC，导致找不到头文件。
+
+**修复/规避**
+- 探测顺序：环境变量覆盖（`VS_PATH/MSVC_VERSION/WIN_KITS_10/WINSDK_VERSION`）→
+  `vswhere.exe -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath` →
+  兜底常见安装位置。
+- 版本目录用 `ls -1 | sort -V | tail -1` 取最高（`10.0.9 < 10.0.10`，不能用字典序）。
+- `PATH` 用 MSYS 冒号形式（bash 查命令用）；`INCLUDE/LIB/LIBPATH` 用 `cygpath -w` 转 Windows 路径后以 `;` 拼接。
+- 非 Windows（`uname -s` 不是 MINGW/MSYS/CYGWIN）直接 `return 0`，不污染 Linux/macOS CI。
+
+**验证方式**
+- `source script/load_msvc_env.sh` 打印
+  `VS_PATH=/d/ProgramFiles/Microsoft Visual Studio/18/Community MSVC_VERSION=14.52.37025 ...`；
+  `cl` 解析到 `.../MSVC/14.52.37025/bin/Hostx64/x64/cl` 且 `cl` 输出版本号；
+  `./script/cmake_tools.sh --preset msvc_x64_debug --configure` 成功。
+
+**适用范围**
+- Windows 构建入口脚本；Linux/macOS 不适用。`win_clang_msvc_*`/`win_clang_cl_*` 仍需**额外**的 clang（>=22），
+  探测 MSVC 环境不能替代 LLVM 安装。
+
+**关联**
+- `script/load_msvc_env.sh`、`script/cmake_tools.sh` 的 `init_cmake_configure_param()`、
+  `.github/workflows/build-release.yml`。
+
+## 2026-11-28 打包脚本用 `cmake -E tar`，别依赖 `zip`/`7z` 是否存在
+
+**现象**
+- 要给 Release 产出压缩包时，Windows 的 Git Bash 不一定有 `zip`（`7z` 也常常没装），
+  `zip -r` 直接 `command not found`。
+
+**根因**
+- 压缩工具的可用性取决于各人机器；但 CMake 是本工程的硬依赖，所有机器都一定有。
+
+**修复/规避**
+- `script/package.sh` 用 `cmake -E tar cf <file> --format=zip -- <entries>`（Windows）与
+  `cmake -E tar czf <file> -- <entries>`（Linux/macOS）；归档条目从 `release/<preset>/` 逐项列出，
+  不用 `.`，避免解压后多一层 `./`。
+- 校验和优先 `sha256sum` → `shasum -a 256` → `cmake -E sha256sum`（不假设某个工具存在）。
+- 归档只放非隐藏文件；生成前 `rm -f` 旧包（`rm_dir` 只删目录，删文件会静默跳过）。
+- 另一个踩坑：`getopt` 里把 `--preset` 写成可选参数 `preset::` 时，`--preset foo`（空格分隔）
+  解析不到值，只能 `--preset=foo`；**必选项要用 `preset:`**，脚本里再自己校验空值。
+
+**验证方式**
+- `./script/package.sh --preset win_mingw_debug --tag v0.0.0-test` 生成
+  `out/pkg/third_lib-win_mingw_debug-v0.0.0-test.zip`（约 5.8M）+ `.sha256`；
+  `cmake -E tar tf` 列出顶层为 `cjson/ cmake/ googletest/ utils/`。
+
+**适用范围**
+- 所有平台；Windows 上用 zip，Linux/macOS 用 tar.gz。归档内容约定是 `release/<preset>` 的原样内容。
+
+**关联**
+- `script/package.sh`、`.github/workflows/build-release.yml`。
+
+## 2026-11-28 CI 直接用 CMakePresets，但 MSVC 预设必须先准备 `cl.exe` 环境
+
+**现象**
+- 一开始 CI 走 `./script/cmake_tools.sh --preset <p> --configure --build --install`；改成
+  `cmake --preset <p>` + `cmake --build --preset <p>_build` 后，`msvc_*` 预设直接失败：
+  ```
+  cl.exe is not a full path and was not found in the PATH.
+  ```
+
+**根因**
+- `Ninja` 生成器不会自己加载 vcvars；`cmake --preset` 只读 `CMakePresets.json`，不会帮你找 VS。
+  CMake 的 compiler 探测只是把 `CMAKE_C_COMPILER=cl.exe` 交给 PATH 解析，PATH 里没有就是找不到。
+
+**修复/规避**
+- 构建入口用 preset（`cmake --preset` / `cmake --build --preset <p>_build`，其 `targets` 含 `all`,`install`，
+  安装前缀来自 `installDir=release/<preset>`），只在 MSVC 预设下多一步
+  `source script/load_msvc_env.sh`（`msvc_x86_*` 前先 `export ARCHITECTURE=x86`）。
+- 注意 `set -u` 与 `load_msvc_env.sh` 冲突：脚本里读 `${VS_PATH}` 等未定义变量会直接退出，
+  CI step 用 `set -eo pipefail`，不要加 `-u`。
+
+**验证方式**
+- 本机：`source script/load_msvc_env.sh && cmake --preset msvc_x64_debug` 成功，
+  `CMakeCache.txt` 里 `CMAKE_INSTALL_PREFIX=E:/code/third_lib/release/msvc_x64_debug`；
+  `ARCHITECTURE=x86` 时同样成功；`cmake --list-presets=build` 有 18 个 `<preset>_build`。
+
+**适用范围**
+- Windows + Ninja + MSVC 的 CI 与本地命令行；Linux/macOS 不需要这步。使用 `Visual Studio` 生成器
+  （`-G "Visual Studio 17 2022"`）时 CMake 会自己处理，不存在这个问题。
+
+**关联**
+- `.github/workflows/build-release.yml` 的 "Configure / build / install by preset" 步骤、
+  `script/load_msvc_env.sh`、`CMakePresets.json`。
+
+## 2026-11-28 消费端 `third_lib.cmake`：库文件后缀由**消费方编译器**决定
+
+**现象**
+- 用 MSVC 的消费方工程指向 MinGW 构建的包目录（`release/win_mingw_release`）时，
+  `third_lib_add_packages()` 报
+  `third_lib: cjson 库里没有可链接的库文件（.../win_mingw_release/cjson/lib）`，
+  但该目录里确实有 `libcjson.dll.a`。
+
+**根因**
+- 脚本用 `find_library()` 找库，`CMAKE_FIND_LIBRARY_SUFFIXES` 来自**当前消费方工程**的编译器：
+  MSVC 只找 `.lib`（`cjson.lib` / `libcjson.lib`），MinGW 才找 `.dll.a` / `.a`。
+  包目录里是 `.dll.a`，所以 `.lib` 模式必然找不到——不是路径错，而是预设与工具链不匹配。
+
+**修复/规避**
+- 报错信息补上「库文件命名与编译器相关（MSVC 用 .lib，MinGW 用 .dll.a/.a），
+  请确认 THIRD_LIB_PRESET=<preset> 与当前编译器/生成器匹配」，避免被误读成路径问题。
+- 约定：`THIRD_LIB_PRESET`（或包目录名）必须与消费方的编译器/生成器一致；
+  `CMakePresets.json` 的预设名已经把这个关系编码在名字里。
+
+**验证方式**
+- MSVC 消费方 + `release/msvc_x64_release`：configure / build / 运行全部通过
+  （`[2/2] Linking CXX executable app.exe`，`app.exe` 输出 `ok 1`）。
+- 同一消费方误指 `win_mingw_release` 时得到上面那条明确报错。
+
+**适用范围**
+- 所有「一份包目录给多个工具链用」的场景；MSVC ↔ MinGW ↔ clang-cl 的库文件后缀不同。
+  同一平台上同名预设（如 `msvc_x64_release`）内部一致，不会触发这个问题。
+
+**关联**
+- `cmake/config/third_lib.cmake` 的 `_third_lib_add_imported_library()` / `_third_lib_add_cjson()`；
+  `README.md`「消费方一键接入」章节。
+
+## 2026-11-28 `include()` 只能从真实存在的路径解析：多预设"自动下钻"的前提
+
+**现象**
+- 消费方写 `include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")` 且 `THIRD_LIB_ROOT=release`（多预设父目录）时，
+  CMake 直接报 `include could not find requested file: .../release/cmake/third_lib.cmake`，
+  脚本里的「按 `CMAKE_PRESET` 下钻」逻辑根本没机会执行。
+
+**根因**
+- `include(<file>)` 在解析前就要打开文件；父目录下没有 `cmake/third_lib.cmake` 就到此为止，
+  脚本内容不参与任何决策。下钻只能发生在「脚本已经被 include 进来」之后。
+
+**修复/规避**
+- 单预设用法（推荐、零配置）：把根目录指向**预设目录**——解压后的压缩包顶层、
+  `third_party/<preset>`、`release/<preset>` 都是这种目录，顶层就有 `cmake/third_lib.cmake`。
+- 多预设用法：把 `third_lib.cmake` 放到多预设父目录的 `cmake/` 下（例如 `<root>/cmake/third_lib.cmake`），
+  再 `include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")`；脚本看到 `<root>/<preset>/cmake` 存在时会自动下钻。
+- 根目录解析顺序固定为 `THIRD_LIB_ROOT` → `CMAKE_THIRD_PARTY_PATH` → 脚本自身位置的上一级，
+  并且父目录名匹配 `_debug$|_release$` 时反推 `CMAKE_PRESET`。
+
+**验证方式**
+- 解压 `third_lib-win_mingw_debug-v0.0.0-test.zip` 到临时目录，`-DTHIRD_LIB_ROOT=<解压目录>`
+  configure 后打印 `packages=cjson;googletest;utils`，`third_lib::cjson` / `third_lib::utils` / `GTest::gtest` 均存在。
+- `-DTHIRD_LIB_ROOT=release -DCMAKE_PRESET=msvc_x64_release`（脚本从 `release/msvc_x64_release/cmake/` 加载）
+  触发下钻并打印 `按 CMAKE_PRESET=msvc_x64_release 选择包目录`。
+
+**适用范围**
+- 所有用 `include()` 引入本脚本的消费方；对 `find_package()` 型用法不适用。
+
+**关联**
+- `cmake/config/third_lib.cmake` 第 32-64 行的根目录解析；
+  `script/package.sh`（压缩包顶层即预设目录内容）、`script/refresh_config_file.sh`。
+
+## 2026-11-28 入库的 `release/<preset>/cmake/` 要用"镜像"同步，不是"只覆盖"
+
+**现象**
+- 新增 `cmake/config/third_lib.cmake` 后，16 个 `release/<preset>/cmake/` 里都没有它；
+  删除 `mockcpp` 后，这些目录里的 `mockcpp.cmake`（以及 `release/<preset>/mockcpp/` 二进制产物）仍留着，
+  打包时会被一起带进发布包，消费方可能链到已废弃的 mockcpp。
+
+**根因**
+- 交付产物的 `cmake/` 片段是"安装时生成"的副本，源码里改了 `cmake/config/` 不会自动回流；
+  旧脚本只做"从 `cmake/config` 拷过去"，不删除对端多余文件，天然会积累孤儿文件。
+
+**修复/规避**
+- `script/refresh_config_file.sh` 改成镜像语义：以 `cmake/config/*.cmake` 为准覆盖/新建，
+  并删除目标目录里不在源清单中的 `*.cmake`（打印 `Remove stale [...]`）。
+- 删除 `release/*/mockcpp/` 目录；`release/<preset>/cmake/` 现在固定为
+  `cjson.cmake`、`googletest.cmake`、`third_lib.cmake`、`utils.cmake` 四个文件。
+- 用 `done < <(find ...)` 而不是 `find ... | while ...`：管道会把循环放进子 shell，
+  里面 `return 1`/`exit 1` 不会让脚本失败。
+
+**验证方式**
+- 执行 `./script/refresh_config_file.sh` 后逐个目录检查：16 个目录均为 4 个文件，
+  且 `ls -d release/*/mockcpp` 无结果。
+- 重新打包 `win_mingw_debug`：`cmake -E tar tf` 顶层为 `cmake/ cjson/ googletest/ utils/`，
+  `cmake/` 下含 `third_lib.cmake`，共 93 个条目。
+
+**适用范围**
+- 只要 `release/<preset>` 继续入库，每次改 `cmake/config/` 后都要跑一次本脚本。
+  新增预设时无需额外操作（`find` 自动覆盖 `release/*/cmake`）。
+
+**关联**
+- `script/refresh_config_file.sh`、`cmake/config/third_lib.cmake`、
+  `CMakeLists.txt` 里的 `install(FILES .../third_lib.cmake DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR})`。
