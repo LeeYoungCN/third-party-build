@@ -1,4 +1,4 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 # 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #

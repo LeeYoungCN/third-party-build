@@ -1,4 +1,4 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 # 三方库构建脚本：按 preset 配置 → 构建（ExternalProject 下载/编译）→ 安装到 release/<preset>。
 # 约定与 origin 的 script/cmake_tools.sh 对齐：同样的预设名、同样用 configure 生成的
 # <build>/third_lib_build.conf 回填参数（而不是在脚本里重复一份工具链/编译参数表）。

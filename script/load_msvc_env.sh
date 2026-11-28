@@ -1,4 +1,4 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 # 载入 MSVC 编译环境：cl.exe（以及依赖 cl.exe 的 clang-cl 驱动）需要的
 # PATH / INCLUDE / LIB / LIBPATH。被 script/cmake_tools.sh 在 msvc_* 预设下 source，
 # 也可以单独 source 后手动执行 cmake。

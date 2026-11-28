@@ -1,4 +1,4 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 # 把 cmake/config/*.cmake 同步到已生成的 release/<preset>/cmake/ 里。
 #
 # 语义：以 cmake/config 为准做"镜像"——
