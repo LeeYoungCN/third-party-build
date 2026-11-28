@@ -299,6 +299,22 @@ jobs:
           set -eo pipefail
           ls -lh dist
 
+      # 重发同一个 tag（挪 tag 后重推）时，旧 Release 的附件是旧代码构建的。
+      # action-gh-release 只按文件名覆盖/追加，不会删除多余附件，所以先整个删掉再重建，
+      # 让 “重新跑一遍 tag” 的结果只取决于本次构建（可重复、不会残留旧文件）。
+      - name: Delete existing release for this tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "existing release ${GITHUB_REF_NAME} found, deleting it (tag is kept)"
+            gh release delete "${GITHUB_REF_NAME}" --yes
+          else
+            echo "no existing release for ${GITHUB_REF_NAME}"
+          fi
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:

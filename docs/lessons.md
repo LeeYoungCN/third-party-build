@@ -1,5 +1,32 @@
 # 经验记录
 
+## 2026-11-28 重发同一个 tag：`action-gh-release` 不会删旧附件，必须先删 Release
+
+**现象**
+- 挪动 `v1.0.0` 后强推 tag 重跑 CI，GitHub Release 里同时存在新包和上一轮构建的旧包（同名文件被覆盖，
+  旧版本号/旧预设的附件留下），下载者分不清哪个是当前代码的产物。
+
+**根因**
+- `softprops/action-gh-release` 的语义是“创建或更新”：按文件名上传/覆盖，**从不删除**未出现在本次 `files`
+  列表里的历史附件。tag 被强推后，Release 仍复用它原来的附件集合。
+
+**修复/规避**
+- 在 `release` job 的上传步骤之前加一步（`GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`）：
+  `gh release view "${GITHUB_REF_NAME}" && gh release delete "${GITHUB_REF_NAME}" --yes`，
+  没有 Release 时跳过。删 Release 不会删 tag，`action-gh-release` 随后会重新创建。
+- 另外注意：`git tag -f` 只改本地，远端得 `git push -f origin <tag>`（或 `./script/git_oper.sh push <tag> -f`）。
+
+**验证**
+- 本地 `python -c "yaml.safe_load(...)"` 解析 workflow 通过（jobs: build/publish/release，
+  release steps 4 个）；删出的 `run` 块 `bash -n` 通过。
+- 真正的幂等性要等下次推 tag 才能确认（未跑 CI）。
+
+**适用范围**
+- 用 `action-gh-release`/`gh release upload` 发布、且可能强推 tag 重发的 workflow；不适用于一次性发布后永不重发的场景。
+
+**关联**
+- 提交：`ci: 发布前删除同名 Release，保证重发幂等`（`.github/workflows/build-release.yml`、`README.md`）
+
 ## 2026-11-28 macOS 的 BSD getopt 不认 `--long`：CI 里 `--preset` 被吞掉
 
 **现象**

@@ -138,6 +138,9 @@ git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 6 
 CI 第一步会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.0.0` ↔ `1.0.0`），不一致直接失败，
 避免打错版本号；包名里的版本与 tag 完全相同（`third_lib-msvc_x64_release-v1.0.0.zip`）。
 
+**Release 是幂等的**：`release` job 上传前会先 `gh release delete <tag> --yes` 删掉同名 Release
+（tag 本身保留）。所以挪 tag 后重推，得到的 Release 只包含本次构建的附件，不会残留旧文件。
+
 **推 tag 时回写 `release/`**：`publish` job 把 6 个 job 的安装树下载下来，`rsync -a --delete`
 同步到 master 的 `release/<preset>/`，然后提交 `ci: refresh release artifacts for <tag> [skip ci]`
 （内容没变就跳过提交，`[skip ci]` 防止再触发一轮构建）。所以仓库里的 `release/` 始终等于最近一个
