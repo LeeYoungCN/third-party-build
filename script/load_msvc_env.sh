@@ -108,14 +108,14 @@ fi
 echo "[load_msvc_env] VS_PATH=${VS_PATH} MSVC_VERSION=${MSVC_VERSION} WIN_KITS_10=${WIN_KITS_10} WINSDK_VERSION=${WINSDK_VERSION} Platform=${Platform}"
 
 if [ "${ARCHITECTURE}" == "x64" ]; then
-    readonly FRAMEWORK_DIR="/c/Windows/Microsoft.NET/Framework64/v4.0.30319"
+    FRAMEWORK_DIR="/c/Windows/Microsoft.NET/Framework64/v4.0.30319"
 else
-    readonly FRAMEWORK_DIR="/c/Windows/Microsoft.NET/Framework/v4.0.30319"
+    FRAMEWORK_DIR="/c/Windows/Microsoft.NET/Framework/v4.0.30319"
 fi
 
 ########## PATH ##########
 
-readonly PATH_ARRAY=(
+PATH_ARRAY=(
     "${VS_PATH}/Common7/IDE/"
     "${VS_PATH}/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja"
     "${VS_PATH}/Common7/IDE/CommonExtensions/Microsoft/TeamFoundation/Team Explorer"
@@ -135,7 +135,11 @@ readonly PATH_ARRAY=(
 
 for ELEMENT in "${PATH_ARRAY[@]}"; do
     if [ -d "${ELEMENT}" ]; then
-        export PATH="${ELEMENT}:${PATH}"
+        # 允许在同一 shell 里重复 source（换预设/换架构），已在 PATH 里的不重复追加。
+        case ":${PATH}:" in
+            *":${ELEMENT}:"*) ;;
+            *) export PATH="${ELEMENT}:${PATH}" ;;
+        esac
     fi
 done
 
@@ -155,7 +159,7 @@ function msvc_env_join_win_paths() {
 
 ########## INCLUDE ##########
 
-readonly INCLUDE_ARRAY=(
+INCLUDE_ARRAY=(
     "${VS_PATH}/VC/Tools/MSVC/${MSVC_VERSION}/include"
     "${VS_PATH}/VC/Tools/MSVC/${MSVC_VERSION}/ATLMFC/include"
     "${VS_PATH}/VC/Auxiliary/VS/include"
@@ -166,6 +170,12 @@ readonly INCLUDE_ARRAY=(
     "${WIN_KITS_10}/include/${WINSDK_VERSION}/cppwinrt"
 )
 
+# 重复 source 时先摘掉上一次加进去的那一段，避免 x64 的目录残留在 x86 配置前面。
+if [ -n "${MSVC_ENV_INCLUDE}" ] && [ -n "${INCLUDE}" ]; then
+    INCLUDE="${INCLUDE#"${MSVC_ENV_INCLUDE}"}"
+    INCLUDE="${INCLUDE#;}"
+fi
+
 MSVC_ENV_INCLUDE="$(msvc_env_join_win_paths "${INCLUDE_ARRAY[@]}")"
 if [ -n "${MSVC_ENV_INCLUDE}" ]; then
     export INCLUDE="${MSVC_ENV_INCLUDE}${INCLUDE:+;${INCLUDE}}"
@@ -173,12 +183,17 @@ fi
 
 ########## LIB ##########
 
-readonly LIB_ARRAY=(
+LIB_ARRAY=(
     "${VS_PATH}/VC/Tools/MSVC/${MSVC_VERSION}/ATLMFC/lib/${ARCHITECTURE}"
     "${VS_PATH}/VC/Tools/MSVC/${MSVC_VERSION}/lib/${ARCHITECTURE}"
     "${WIN_KITS_10}/lib/${WINSDK_VERSION}/ucrt/${ARCHITECTURE}"
     "${WIN_KITS_10}/lib/${WINSDK_VERSION}/um/${ARCHITECTURE}"
 )
+
+if [ -n "${MSVC_ENV_LIB}" ] && [ -n "${LIB}" ]; then
+    LIB="${LIB#"${MSVC_ENV_LIB}"}"
+    LIB="${LIB#;}"
+fi
 
 MSVC_ENV_LIB="$(msvc_env_join_win_paths "${LIB_ARRAY[@]}")"
 if [ -n "${MSVC_ENV_LIB}" ]; then
@@ -187,7 +202,7 @@ fi
 
 ########## LIBPATH ##########
 
-readonly LIBPATH_ARRAY=(
+LIBPATH_ARRAY=(
     "${VS_PATH}/VC/Tools/MSVC/${MSVC_VERSION}/lib/x86/store/references"
     "${WIN_KITS_10}/References/${WINSDK_VERSION}"
     "${WIN_KITS_10}/UnionMetadata/${WINSDK_VERSION}"
@@ -195,6 +210,11 @@ readonly LIBPATH_ARRAY=(
     "${VS_PATH}/VC/Tools/MSVC/${MSVC_VERSION}/ATLMFC/lib/${ARCHITECTURE}"
     "${VS_PATH}/VC/Tools/MSVC/${MSVC_VERSION}/lib/${ARCHITECTURE}"
 )
+
+if [ -n "${MSVC_ENV_LIBPATH}" ] && [ -n "${LIBPATH}" ]; then
+    LIBPATH="${LIBPATH#"${MSVC_ENV_LIBPATH}"}"
+    LIBPATH="${LIBPATH#;}"
+fi
 
 MSVC_ENV_LIBPATH="$(msvc_env_join_win_paths "${LIBPATH_ARRAY[@]}")"
 if [ -n "${MSVC_ENV_LIBPATH}" ]; then

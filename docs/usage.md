@@ -26,7 +26,7 @@ release/<preset>/
 │   └── lib/gtest.lib, gtest_main.lib, lib/cmake/GTest/GTestConfig.cmake
 └── cmake/
     ├── third_lib.cmake             # 消费方"一键接入"入口（见第 4 节）
-    └── cjson.cmake                 # 兼容片段：CJSON_PATH / CJSON_INC_PATH / CJSON_LIB_PATH
+    └── cjson.cmake                 # 兼容片段：转发到 third_lib.cmake，只补 CJSON_* 旧变量
                                     # googletest 不装片段：用它自带的 lib/cmake/GTest/GTestConfig.cmake
 ```
 
@@ -179,6 +179,24 @@ target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 > 前提：`${THIRD_LIB_ROOT}/cmake/third_lib.cmake` 必须存在。本仓 `release/cmake/third_lib.cmake`
 > 就是多预设入口（由 `script/refresh_config_file.sh` 生成）；同步到 origin 时记得把 `release/cmake/`
 > 也一起拷成 `third_party/cmake/`。
+
+### 旧的单包写法（兼容）
+
+老项目常写 `include("<预设目录>/cmake/cjson.cmake")`，然后自己拼 `CJSON_INC_PATH` /
+`CJSON_LIB_PATH`。这个片段现在只是**转发**到同目录的 `third_lib.cmake`（路径解析、`CJSON_*`
+变量、`third_lib::cjson` target 都只维护那一份），所以新旧写法可以混用：
+
+```cmake
+# 根目录 = 某个预设目录（不是多预设父目录）
+include("${THIRD_LIB_ROOT}/cmake/cjson.cmake")
+
+add_executable(app main.cpp)
+target_include_directories(app PRIVATE ${CJSON_INC_PATH})
+target_link_libraries(app PRIVATE third_lib::cjson)   # 或 ${CJSON_LIB_PATH}
+```
+
+> `cjson.cmake` 只存在于**预设目录**的 `cmake/` 下；多预设父目录（`third_party/`、`release/`）
+> 的 `cmake/` 里只有 `third_lib.cmake`，那种根目录请用上面的新写法。
 
 
 ### 可用的 target

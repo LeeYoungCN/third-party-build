@@ -564,4 +564,32 @@
 **关联**
 - `cmake/config/cjson.cmake`、`cmake/external_project/cjson.cmake`（`CJSON_GIT_TAG v1.7.19`）。
 
+## 2026-11-28 `load_msvc_env.sh` 里写 `readonly` 会让同一 shell 二次 source 直接失败
+
+**现象**
+- 循环构建多个预设（同一 bash 进程里 `source script/load_msvc_env.sh` 多次）时第二次报
+  `script/load_msvc_env.sh: line 111: FRAMEWORK_DIR: readonly variable`，脚本 `set -e` 下立即退出，
+  后续预设一个都没建。
+
+**根因**
+- 脚本用 `readonly FRAMEWORK_DIR/PATH_ARRAY/INCLUDE_ARRAY/...` 声明变量；`readonly` 变量在
+  同一 shell 里第二次赋值就是错误（且换架构时 x64 的 INCLUDE/LIB 会残留在 x86 前面）。
+
+**修复/规避**
+- 去掉 `readonly`；PATH 追加前做去重（`case ":${PATH}:" in *":${DIR}:"*) ;; esac`）；
+  INCLUDE/LIB/LIBPATH 在重建前先摘掉上一次加进去的那段（`INCLUDE="${INCLUDE#"${MSVC_ENV_INCLUDE}"}"; INCLUDE="${INCLUDE#;}"`），
+  这样 `x64` → `x86` 在同一 shell 里连续 source 也正确。
+- 反例思路：不要靠"每个预设单独起一个 bash"绕过去，脚本本身应可重入。
+
+**验证方式**
+- 同一 shell 连续 `export ARCHITECTURE=x64; source ...; export ARCHITECTURE=x86; source ...`：
+  `INCLUDE`/`LIB` 首段变成 x86 路径，`cl` 输出 `Version 19.52.37029 for x86`。
+
+**适用范围**
+- `script/load_msvc_env.sh`；凡是"被 source 的环境脚本"都适用：不要用 `readonly`/不可变声明，
+  也不要在前面累加的变量上无限追加。
+
+**关联**
+- `script/load_msvc_env.sh`、`out/rebuild_cjson.sh`（一次性重建脚本，已删）。
+
 

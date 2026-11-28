@@ -44,7 +44,7 @@
 | `cmake/configure/build_config.conf.in` | 上面生成文件的模板；被 `script/cmake_tools.sh` source 回填参数 |
 | `cmake/toolchains/*.cmake` | 各平台工具链（与 origin `cmake/toolchains/` 一致） |
 | `cmake/external_project/*.cmake` | 每个三方仓一个文件：源码目录判断、URL/tag、`CMAKE_ARGS` |
-| `cmake/config/*.cmake` | 安装到 `release/<preset>/cmake/` 的消费端配置：`third_lib.cmake`（一键接入）+ `cjson.cmake` 兼容片段（googletest 直接用自带的 `GTestConfig.cmake`） |
+| `cmake/config/*.cmake` | 安装到 `release/<preset>/cmake/` 的消费端配置：`third_lib.cmake`（一键接入）+ `cjson.cmake` 兼容片段（转发到 `third_lib.cmake`，googletest 直接用自带的 `GTestConfig.cmake`） |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` |
 | `script/load_msvc_env.sh` | 用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH` |
