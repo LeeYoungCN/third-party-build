@@ -7,7 +7,7 @@ if(CMAKE_VERSION VERSION_LESS "2.8.12")
    message(FATAL_ERROR "CMake >= 2.8.12 required")
 endif()
 cmake_policy(PUSH)
-cmake_policy(VERSION 2.8.12...3.30)
+cmake_policy(VERSION 2.8.12...4.3)
 #----------------------------------------------------------------
 # Generated CMake target import file.
 #----------------------------------------------------------------
@@ -47,13 +47,13 @@ unset(_cmake_expected_targets)
 
 
 # The installation prefix configured by this project.
-set(_IMPORT_PREFIX "/Users/xuyingying/Code_LY/third_lib/release/darwin_clang_release/cjson")
+set(_IMPORT_PREFIX "/Users/runner/work/third_lib/third_lib/release/darwin_clang_release/cjson")
 
 # Create imported target cjson
 add_library(cjson SHARED IMPORTED)
 
 set_target_properties(cjson PROPERTIES
-  INTERFACE_INCLUDE_DIRECTORIES "/Users/xuyingying/Code_LY/third_lib/release/darwin_clang_release/cjson/include"
+  INTERFACE_INCLUDE_DIRECTORIES "/Users/runner/work/third_lib/third_lib/release/darwin_clang_release/cjson/include"
   INTERFACE_LINK_LIBRARIES "m"
 )
 

@@ -1,9 +1,9 @@
-libdir=/home/ly/code/third_lib/release/linux_gnu_release/googletest/lib
-includedir=/home/ly/code/third_lib/release/linux_gnu_release/googletest/include
+libdir=/home/runner/work/third_lib/third_lib/release/linux_gnu_release/googletest/lib
+includedir=/home/runner/work/third_lib/third_lib/release/linux_gnu_release/googletest/include
 
 Name: gtest
 Description: GoogleTest (without main() function)
-Version: 1.12.1
+Version: 1.18.0
 URL: https://github.com/google/googletest
 Libs: -L${libdir} -lgtest 
 Cflags: -I${includedir} -DGTEST_HAS_PTHREAD=1

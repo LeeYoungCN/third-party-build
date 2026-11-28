@@ -2,8 +2,8 @@
 set(CJSON_UTILS_FOUND OFF)
 
 # The include directories used by cJSON
-set(CJSON_INCLUDE_DIRS "/home/ly/code/third_lib/release/linux_gnu_release/cjson/include")
-set(CJSON_INCLUDE_DIR "/home/ly/code/third_lib/release/linux_gnu_release/cjson/include")
+set(CJSON_INCLUDE_DIRS "/home/runner/work/third_lib/third_lib/release/linux_gnu_release/cjson/include")
+set(CJSON_INCLUDE_DIR "/home/runner/work/third_lib/third_lib/release/linux_gnu_release/cjson/include")
 
 get_filename_component(_dir "${CMAKE_CURRENT_LIST_FILE}" PATH)
 

@@ -2,8 +2,8 @@
 set(CJSON_UTILS_FOUND OFF)
 
 # The include directories used by cJSON
-set(CJSON_INCLUDE_DIRS "/Users/xuyingying/Code_LY/third_lib/release/darwin_clang_release/cjson/include")
-set(CJSON_INCLUDE_DIR "/Users/xuyingying/Code_LY/third_lib/release/darwin_clang_release/cjson/include")
+set(CJSON_INCLUDE_DIRS "/Users/runner/work/third_lib/third_lib/release/darwin_clang_release/cjson/include")
+set(CJSON_INCLUDE_DIR "/Users/runner/work/third_lib/third_lib/release/darwin_clang_release/cjson/include")
 
 get_filename_component(_dir "${CMAKE_CURRENT_LIST_FILE}" PATH)
 

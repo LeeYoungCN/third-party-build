@@ -1,8 +1,8 @@
-libdir=/home/ly/code/third_lib/release/linux_clang_release/cjson/lib
-includedir=/home/ly/code/third_lib/release/linux_clang_release/cjson/include
+libdir=/home/runner/work/third_lib/third_lib/release/linux_clang_release/cjson/lib
+includedir=/home/runner/work/third_lib/third_lib/release/linux_clang_release/cjson/include
 
 Name: libcjson
-Version: 1.7.15
+Version: 1.7.19
 Description: Ultralightweight JSON parser in ANSI C
 URL: https://github.com/DaveGamble/cJSON
 Libs: -L${libdir} -lcjson
