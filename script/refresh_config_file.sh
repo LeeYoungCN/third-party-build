@@ -69,7 +69,19 @@ function refresh_config_file() {
         done
 
         print_log "Refresh [${dir}] success, ${updated} file(s)." info
-    done < <(find "${INSTALL_ROOT_DIR}" -mindepth 1 -maxdepth 2 -type d -name 'cmake' -print0)
+    done < <(find "${INSTALL_ROOT_DIR}" -mindepth 2 -maxdepth 2 -type d -name 'cmake' -print0)
+
+    # 多预设入口：release/cmake/third_lib.cmake，让消费方 set(THIRD_LIB_ROOT <third_party>)
+    # 后直接 include，由脚本按消费方编译器自动挑预设（不需要 CMAKE_PRESET）。
+    local multi_preset_dir="${INSTALL_ROOT_DIR}/cmake"
+    if [ -d "${INSTALL_ROOT_DIR}" ] && [ -f "${CONFIG_FILE_DIR}/third_lib.cmake" ]; then
+        mkdir -p "${multi_preset_dir}"
+        if ! cp "${CONFIG_FILE_DIR}/third_lib.cmake" "${multi_preset_dir}/third_lib.cmake"; then
+            print_log "Copy [third_lib.cmake] to [${multi_preset_dir}] failed." error
+            return 1
+        fi
+        print_log "Refresh [${multi_preset_dir}] success, 1 file(s)." info
+    fi
 
 }
 

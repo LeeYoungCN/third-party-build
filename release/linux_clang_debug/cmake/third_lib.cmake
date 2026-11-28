@@ -1,11 +1,13 @@
 # third_lib.cmake —— 消费方一键接入脚本
 #
-# 随 release/<preset>/cmake/ 一起发布（也打进 GitHub Release 压缩包），
-# 消费方（如 origin）不再需要自己拼 `third_party/<preset>/<name>/include` 之类的路径：
+# 随 release/<preset>/cmake/ 与 release/cmake/ 一起发布（也打进 GitHub Release 压缩包）。
+# 消费方**不需要** CMAKE_PRESET，也不需要拼 `third_party/<preset>/<name>/include` 之类的路径：
 #
-#   include(${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake)
+#   # 指到放多个预设的目录（也可以直接指某个预设目录 / 解压后的包根目录）
+#   set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")
+#   include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")
 #
-#   third_lib_add_packages()                  # 自动加载包根目录下存在的全部包
+#   third_lib_add_packages()                  # 自动加载全部包
 #   # 或按需加载
 #   third_lib_add_package(cjson)
 #   third_lib_add_package(utils)
@@ -15,19 +17,68 @@
 #   target_link_libraries(test PRIVATE GTest::gtest GTest::gtest_main)
 #
 # 脚本做的事：
-#   1. 从自身位置推断包根目录（.../<preset>/cmake/third_lib.cmake -> .../<preset>），
-#      如果传入的是"多预设总目录"，按 CMAKE_PRESET 自动下钻到 <root>/<preset>；
-#   2. 设置 legacy 变量（CJSON_PATH/CJSON_INC_PATH/... 、GTEST_* 、UTILS_*），
+#   1. 定位包根目录：THIRD_LIB_ROOT → CMAKE_THIRD_PARTY_PATH → 本文件位置的上一级；
+#   2. 如果根目录下是"多预设"（<root>/<preset>/cmake/），按消费方**自己的**编译器/构建类型
+#      自动选择预设（MSVC→msvc_x64_*、clang-cl→win_clang_cl_*、MinGW→win_mingw_*、
+#      Linux GNU→linux_gnu_*…），无需消费方定义 CMAKE_PRESET；
+#   3. 设置 legacy 变量（CJSON_PATH/CJSON_INC_PATH/... 、GTEST_* 、UTILS_*），
 #      与旧的 <name>.cmake 片段保持兼容；
-#   3. 建立 imported target：third_lib::cjson、third_lib::utils_static / utils_shared /
+#   4. 建立 imported target：third_lib::cjson、third_lib::utils_static / utils_shared /
 #      utils（prefer shared），googletest 走原生 find_package(GTest)，失败时兜底建 GTest::gtest。
 #
 # 可覆盖的输入变量：
 #   THIRD_LIB_ROOT      包根目录（默认由本文件位置推断）
-#   CMAKE_PRESET        预设名（默认从目录名 <preset> 推断；origin 已定义）
+#   THIRD_LIB_PRESET    强制指定预设名（多预设目录下默认自动推断）
 #   THIRD_LIB_AUTOLOAD  ON 时 include 即加载全部包（默认 OFF，按需 add_package）
 
 include_guard(GLOBAL)
+
+########## 预设推断 ##########
+
+# 按消费方的编译器/生成器猜预设族（与 CMakePresets.json 的命名保持一致）。
+function(_third_lib_preset_family out_var)
+    if (WIN32)
+        if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+            if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+                set(_family "msvc_x86")
+            else()
+                set(_family "msvc_x64")
+            endif()
+        elseif (MSVC)
+            # clang-cl：MSVC 变量为真，但编译器 ID 是 Clang
+            set(_family "win_clang_cl")
+        elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            if (CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+                set(_family "win_clang_msvc")
+            else()
+                set(_family "win_clang_mingw")
+            endif()
+        else()
+            set(_family "win_mingw")
+        endif()
+    elseif (APPLE)
+        set(_family "darwin_clang")
+    elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set(_family "linux_clang")
+    else()
+        set(_family "linux_gnu")
+    endif()
+    set(${out_var} "${_family}" PARENT_SCOPE)
+endfunction()
+
+# 构建类型后缀：Debug→_debug，其余（Release/RelWithDebInfo/MinSizeRel/未知）→_release。
+function(_third_lib_preset_kind out_var)
+    set(_type "${CMAKE_BUILD_TYPE}")
+    if (NOT _type AND CMAKE_CONFIGURATION_TYPES)
+        list(GET CMAKE_CONFIGURATION_TYPES 0 _type)
+    endif()
+    string(TOLOWER "${_type}" _type_lower)
+    if (_type_lower MATCHES "debug")
+        set(${out_var} "_debug" PARENT_SCOPE)
+    else()
+        set(${out_var} "_release" PARENT_SCOPE)
+    endif()
+endfunction()
 
 ########## 定位包根目录 ##########
 
@@ -39,35 +90,128 @@ else()
     get_filename_component(THIRD_LIB_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 endif()
 
-# 目录名本身就是预设名时（release/<preset>/cmake 或 third_party/<preset>/cmake），顺手补上 CMAKE_PRESET。
-if (NOT CMAKE_PRESET)
-    get_filename_component(_third_lib_root_name "${THIRD_LIB_ROOT}" NAME)
-    if (_third_lib_root_name MATCHES "_debug$|_release$")
-        set(CMAKE_PRESET "${_third_lib_root_name}")
-    endif()
+# 单预设目录（.../<preset>）：目录名就是预设名。
+get_filename_component(_third_lib_root_name "${THIRD_LIB_ROOT}" NAME)
+if (NOT THIRD_LIB_PRESET AND _third_lib_root_name MATCHES "_debug$|_release$")
+    set(THIRD_LIB_PRESET "${_third_lib_root_name}")
 endif()
 
-# 传进来的是多预设总目录（.../third_party 而不是 .../third_party/<preset>）时自动下钻。
-if (CMAKE_PRESET AND NOT EXISTS "${THIRD_LIB_ROOT}/cmake" AND EXISTS "${THIRD_LIB_ROOT}/${CMAKE_PRESET}/cmake")
-    set(THIRD_LIB_ROOT "${THIRD_LIB_ROOT}/${CMAKE_PRESET}")
-    message(STATUS "third_lib: 按 CMAKE_PRESET=${CMAKE_PRESET} 选择包目录 ${THIRD_LIB_ROOT}")
+# 多预设父目录（.../third_party 或 release/）：本级没有包，但子目录里有 <preset>/cmake/。
+set(_third_lib_preset_candidates "")
+if (NOT EXISTS "${THIRD_LIB_ROOT}/cjson" AND NOT EXISTS "${THIRD_LIB_ROOT}/googletest")
+    file(GLOB _third_lib_subdirs LIST_DIRECTORIES true "${THIRD_LIB_ROOT}/*")
+    foreach(_third_lib_subdir IN LISTS _third_lib_subdirs)
+        if (NOT IS_DIRECTORY "${_third_lib_subdir}")
+            continue()
+        endif()
+        get_filename_component(_third_lib_subdir_name "${_third_lib_subdir}" NAME)
+        if (_third_lib_subdir_name MATCHES "_debug$|_release$"
+            AND EXISTS "${_third_lib_subdir}/cmake")
+            list(APPEND _third_lib_preset_candidates "${_third_lib_subdir_name}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _third_lib_preset_candidates)
+endif()
+
+if (_third_lib_preset_candidates)
+    set(_third_lib_selected "")
+    set(_third_lib_reason "")
+
+    if (THIRD_LIB_PRESET)
+        if (THIRD_LIB_PRESET IN_LIST _third_lib_preset_candidates)
+            set(_third_lib_selected "${THIRD_LIB_PRESET}")
+            set(_third_lib_reason "THIRD_LIB_PRESET 指定")
+        else()
+            message(FATAL_ERROR
+                "third_lib: THIRD_LIB_PRESET=[${THIRD_LIB_PRESET}] 不在 [${THIRD_LIB_ROOT}] 下。"
+                "可用预设：${_third_lib_preset_candidates}")
+        endif()
+    else()
+        # 消费方自己已经有 CMAKE_PRESET（例如 origin 的 preset_info.cmake）时优先沿用，只读不改。
+        set(_third_lib_consumer_preset "")
+        if (CMAKE_PRESET)
+            if (CMAKE_PRESET IN_LIST _third_lib_preset_candidates)
+                set(_third_lib_consumer_preset "${CMAKE_PRESET}")
+            endif()
+        endif()
+
+        if (_third_lib_consumer_preset)
+            set(_third_lib_selected "${_third_lib_consumer_preset}")
+            set(_third_lib_reason "沿用消费方 CMAKE_PRESET")
+        else()
+        _third_lib_preset_family(_third_lib_family)
+        _third_lib_preset_kind(_third_lib_kind)
+        set(_third_lib_wanted "${_third_lib_family}${_third_lib_kind}")
+
+        if (_third_lib_wanted IN_LIST _third_lib_preset_candidates)
+            set(_third_lib_selected "${_third_lib_wanted}")
+        else()
+            # 退让顺序：同族同构建类型 → 同族任意 → 同构建类型任意 → 唯一候选
+            foreach(_third_lib_candidate IN LISTS _third_lib_preset_candidates)
+                if (_third_lib_candidate MATCHES "^${_third_lib_family}(_debug|_release)$")
+                    string(REGEX REPLACE ".*(_debug|_release)$" "\\1" _third_lib_candidate_kind "${_third_lib_candidate}")
+                    if (_third_lib_candidate_kind STREQUAL _third_lib_kind)
+                        set(_third_lib_selected "${_third_lib_candidate}")
+                        break()
+                    endif()
+                endif()
+            endforeach()
+            if (NOT _third_lib_selected)
+                foreach(_third_lib_candidate IN LISTS _third_lib_preset_candidates)
+                    if (_third_lib_candidate MATCHES "^${_third_lib_family}_")
+                        set(_third_lib_selected "${_third_lib_candidate}")
+                        break()
+                    endif()
+                endforeach()
+            endif()
+            if (NOT _third_lib_selected)
+                foreach(_third_lib_candidate IN LISTS _third_lib_preset_candidates)
+                    if (_third_lib_candidate MATCHES "${_third_lib_kind}$")
+                        set(_third_lib_selected "${_third_lib_candidate}")
+                        break()
+                    endif()
+                endforeach()
+            endif()
+            if (NOT _third_lib_selected)
+                list(LENGTH _third_lib_preset_candidates _third_lib_candidate_count)
+                if (_third_lib_candidate_count EQUAL 1)
+                    set(_third_lib_selected "${_third_lib_preset_candidates}")
+                endif()
+            endif()
+        endif()
+
+            if (_third_lib_selected)
+                set(_third_lib_reason "按编译器/构建类型推断 ${_third_lib_wanted}")
+            endif()
+        endif()
+    endif()
+
+    if (NOT _third_lib_selected)
+        message(FATAL_ERROR
+            "third_lib: 无法在 [${THIRD_LIB_ROOT}] 下自动选择预设"
+            "（识别为 ${_third_lib_family} + ${_third_lib_kind}）。"
+            "可用预设：${_third_lib_preset_candidates}；"
+            "可显式指定：set(THIRD_LIB_PRESET <preset>)")
+    endif()
+
+    set(THIRD_LIB_PRESET "${_third_lib_selected}")
+    set(THIRD_LIB_ROOT "${THIRD_LIB_ROOT}/${THIRD_LIB_PRESET}")
+    message(STATUS "third_lib: 选择预设 ${THIRD_LIB_PRESET}（${_third_lib_reason}）-> ${THIRD_LIB_ROOT}")
 endif()
 
 # 兼容旧 shim 会读的变量名（后面的 legacy 变量也基于它）。
 set(CMAKE_THIRD_PARTY_PATH "${THIRD_LIB_ROOT}")
-set(THIRD_LIB_PRESET "${CMAKE_PRESET}")
 
 if (NOT EXISTS "${THIRD_LIB_ROOT}/cmake")
     set(_third_lib_hint "")
-    if (CMAKE_PRESET AND EXISTS "${THIRD_LIB_ROOT}/${CMAKE_PRESET}/cmake")
-        # include 路径已经落在父目录上，这里没法再改 include 解析，只能给出准确提示。
+    if (NOT _third_lib_preset_candidates)
         set(_third_lib_hint
-            " [${THIRD_LIB_ROOT}] 看起来是存放多个预设的父目录，请指向具体预设："
-            " ${THIRD_LIB_ROOT}/${CMAKE_PRESET}/cmake/third_lib.cmake")
+            " 目录下也没有 <preset>/cmake/ 子目录：请先把 third_lib 构建/解压到该位置，"
+            "或让 THIRD_LIB_ROOT 指向已有的预设目录。")
     endif()
     message(FATAL_ERROR
         "third_lib: [${THIRD_LIB_ROOT}] 不是有效的包目录（缺少 cmake/ 子目录）。"
-        "请把 THIRD_LIB_ROOT 指向 third_party/<preset> 这类预设目录，或解压完整压缩包。"
+        "请把 THIRD_LIB_ROOT 指向多预设父目录（如 third_party），或某个预设目录 / 解压后的包根目录。"
         "${_third_lib_hint}")
 endif()
 
