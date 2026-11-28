@@ -47,8 +47,8 @@
 | `cmake/config/*.cmake` | 安装到 `release/<preset>/cmake/` 的消费端配置：`third_lib.cmake`（一键接入）+ `cjson.cmake` 兼容片段（转发到 `third_lib.cmake`，googletest 直接用自带的 `GTestConfig.cmake`） |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` |
-| `script/load_msvc_env.sh` | 用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH` |
-| `.github/workflows/build-release.yml` | CI：12 个预设矩阵构建、打包，打 tag 时发布到 GitHub Release |
+| `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH`（CI 用 clang-cl，不需要） |
+| `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包，推 tag 时发布到 GitHub Release |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到已生成的 `release/*/cmake/`（并删除过期片段） |
 | `release/<preset>/` | 交付产物（入库），origin 的 `third_party/<preset>` 拷贝自这里 |
 | `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
@@ -96,23 +96,29 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256   # 校验
 
 `.github/workflows/build-release.yml`：
 
-- **入口**：直接用 `CMakePresets.json` —— `cmake --preset <p>` + `cmake --build --preset <p>_build`
+结构参考 origin 的 `.github/workflows/cmake-multi-cmake-presets.yml`（矩阵 + 装编译器 + preset 构建 + 打包）：
+
+- **入口**：只用 `CMakePresets.json` —— `cmake --preset <p>` + `cmake --build --preset <p>_build`
   （`<p>_build` 的 targets 含 `all` 与 `install`，安装前缀由 preset 的 `installDir` 决定），
   不调用 `script/cmake_tools.sh`。
-- **触发**：推送 `v*` tag 时构建全部 12 个预设并发布 Release；`workflow_dispatch` 手动触发只上传 artifacts，不建 Release。
-- **CI 预设**（12 个）：`msvc_x64_debug|release`、`msvc_x86_debug|release`、`win_mingw_debug|release`、
-  `linux_gnu_debug|release`、`linux_clang_debug|release`、`darwin_clang_debug|release`。
-- **不进 CI**：`win_clang_cl_debug|release`、`win_clang_msvc_debug|release` —— 它们要求 clang >= 22 且工具链指向本机的
-  `D:/Programs/LLVM_msvc`，托管 runner 上没有这套环境，需要本地构建（产物同样用 `package.sh` 打包）。
-- **唯一的额外步骤**：Windows 的 MSVC 预设先 `source script/load_msvc_env.sh` 准备 `cl.exe` 环境
-  （Ninja 生成器不会自己加载 vcvars，否则 CMake 报 `cl.exe is not a full path and was not found in the PATH`）；
-  MinGW 预设由 workflow 探测 `C:/mingw64/bin` 或 `C:/msys64/mingw64/bin` 后加入 PATH。
+- **触发**：推 `v*` tag 时构建全部预设并发布 Release；push/PR 到 `master` 和手动 `workflow_dispatch` 只上传 artifacts。
+- **CI 预设**（10 个）：`win_clang_cl_{debug,release}`、`win_mingw_{debug,release}`、
+  `linux_gnu_{debug,release}`、`linux_clang_{debug,release}`、`darwin_clang_{debug,release}`。
+- **编译器准备**（仅 CI 步骤，跟 preset 无关）：
+  - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
+    （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
+  - MinGW：用 MSYS2 `pacman` 装 `mingw-w64-x86_64-{gcc,make}`，把 `C:\msys64\mingw64\bin` 加入 PATH。
+- **不需要 MSVC 环境**：clang-cl 会自己定位 MSVC 的 `INCLUDE/LIB`（走注册表），所以 CI 里没有
+  `vcvars`，也不 `source script/load_msvc_env.sh`（那个脚本只服务本地的 `msvc_*` 预设）。
+- **不进 CI**：`msvc_x64|x86_{debug,release}`（cl.exe + Ninja 必须先导入 vcvars）、
+  `win_clang_msvc_*` 与 `win_clang_mingw_*`（preset 里缓存了本机 `D:/Programs/LLVM_msvc/bin/clang.exe`），
+  这三族仍在本地用 `script/load_msvc_env.sh` + `cmake --preset` 构建，产物同样用 `package.sh` 打包。
 
 发布流程：
 
 ```bash
 git tag v1.0.0
-git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 12 个包 + 对应 .sha256
+git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 10 个包 + 对应 .sha256
 ```
 
 ## 第三方库版本

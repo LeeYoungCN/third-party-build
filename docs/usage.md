@@ -318,21 +318,28 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
 
 `.github/workflows/build-release.yml`：
 
+结构照 origin 的 `.github/workflows/cmake-multi-cmake-presets.yml`（矩阵 → 装编译器 → preset → 打包 → artifact → release）：
+
 - **入口**：直接用 `CMakePresets.json`（`cmake --preset <p>` + `cmake --build --preset <p>_build`），
-  不调用 `cmake_tools.sh`；
-- **触发**：推送 `v*` tag → 构建 12 个预设并创建 GitHub Release；`workflow_dispatch` 只上传 artifacts；
-- **CI 预设（12 个）**：`msvc_x64|x86_{debug,release}`、`win_mingw_{debug,release}`、
+  不调用 `cmake_tools.sh`，也不需要 `load_msvc_env.sh`；
+- **触发**：push / PR 到 `master` 只构建；推送 `v*` tag → 构建全部并创建 GitHub Release；`workflow_dispatch` 手动触发；
+- **CI 预设（10 个）**：`win_clang_cl_{debug,release}`、`win_mingw_{debug,release}`、
   `linux_gnu_{debug,release}`、`linux_clang_{debug,release}`、`darwin_clang_{debug,release}`；
-- **不进 CI**：`win_clang_cl_*`、`win_clang_msvc_*`（需要 clang ≥ 22 且工具链指向本机
-  `D:/Programs/LLVM_msvc`），本地构建后用 `package.sh` 打包；
-- **唯一额外步骤**：Windows MSVC 预设先 `source script/load_msvc_env.sh`；
-  MinGW 预设由 workflow 探测 `C:/mingw64/bin` 或 `C:/msys64/mingw64/bin` 加入 PATH。
+- **编译器准备（只有 CI 需要）**：
+  - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
+    （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
+  - MinGW：MSYS2 `pacman` 装 `mingw-w64-x86_64-{gcc,make}`，`C:\msys64\mingw64\bin` 加入 PATH；
+- **为什么不用 vcvars**：clang-cl 自己会去注册表找 MSVC 的 `INCLUDE/LIB`，所以 Windows 上
+  完全不需要 `cl.exe` 环境；`msvc_*`（cl.exe + Ninja）才需要，故不进 CI；
+- **不进 CI**：`msvc_x64|x86_{debug,release}`、`win_clang_msvc_*`、`win_clang_mingw_*`
+  （后两者 preset 里缓存了本机 `D:/Programs/LLVM_msvc/bin/clang.exe`），本地用
+  `load_msvc_env.sh` + `cmake --preset` 构建后 `package.sh` 打包。
 
 发布：
 
 ```bash
 git tag v1.0.0
-git push origin v1.0.0     # 完成后 Release 附件是 12 个包 + 各自 .sha256
+git push origin v1.0.0     # 完成后 Release 附件是 10 个包 + 各自 .sha256
 ```
 
 ---
@@ -348,7 +355,8 @@ D:/ProgramFiles/Git/bin/bash.exe script/cmake_tools.sh --preset win_mingw_debug 
 ```
 
 **2）`cl.exe is not a full path and was not found in the PATH`**
-Ninja 生成器不会加载 vcvars。先 `export ARCHITECTURE=x64`（或 `x86`）再 `source ./script/load_msvc_env.sh`。
+Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl，它会自己定位 MSVC，不存在这个问题）。
+先 `export ARCHITECTURE=x64`（或 `x86`）再 `source ./script/load_msvc_env.sh`。
 `load_msvc_env.sh` 用 `vswhere` 自动探测 VS，可用环境变量覆盖：
 `VS_PATH`、`MSVC_VERSION`、`WIN_KITS_10`、`WINSDK_VERSION`。
 
@@ -401,7 +409,7 @@ Ninja 生成器不会加载 vcvars。先 `export ARCHITECTURE=x64`（或 `x86`�
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256` |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到 `release/*/cmake/`，并生成 `release/cmake/third_lib.cmake` |
-| `script/load_msvc_env.sh` | 用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量 |
+| `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量（CI 用 clang-cl，不需要） |
 | `release/<preset>/` | 交付产物（入库），含 `cmake/third_lib.cmake` |
 | `release/cmake/` | 多预设入口：消费方 `set(THIRD_LIB_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |

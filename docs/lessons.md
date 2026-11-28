@@ -592,4 +592,45 @@
 **关联**
 - `script/load_msvc_env.sh`、`out/rebuild_cjson.sh`（一次性重建脚本，已删）。
 
+## 2026-11-28 CI 里不要 `source load_msvc_env.sh`：换用 clang-cl 就不需要 vcvars
+
+**现象**
+- 第一版 workflow 对 `msvc_*` 预设执行 `export ARCHITECTURE=x64 && source ./script/load_msvc_env.sh`，
+  再 `cmake --preset msvc_x64_debug`。本地能跑通，但把一台机器的 VS 探测逻辑塞进了 CI：
+  MSYS 路径、`cygpath`、Windows SDK 目录都是本地约定，runner 升级 VS 后要跟着改。
+- 对照 `E:\code\origin\.github\workflows\cmake-multi-cmake-presets.yml`：origin 的 CI **完全没有** MSVC
+  环境准备，Windows 侧用 `win_clang_cl_*`（clang-cl）+ `win_mingw_*`（MSYS2），也没有 `msvc_*` 预设。
+
+**根因**
+- 需要 vcvars 的只有 **cl.exe + Ninja**：`CMAKE_C_COMPILER=cl.exe` 必须是 PATH 里的完整路径，
+  而 Ninja 生成器不会像 Visual Studio 生成器那样自动加载 vcvars。
+- **clang-cl 不需要**：它走注册表自行定位 MSVC 的 `INCLUDE`/`LIB`/`libpath`（origin CI 能跑就是证据）。
+  所以 CI 的编译器选择决定"要不要 vcvars"，而不是 workflow 写得对不对。
+
+**修复/规避**
+- CI 矩阵改成 10 个预设：`win_clang_cl_{debug,release}`、`win_mingw_{debug,release}`、
+  `linux_gnu_{debug,release}`、`linux_clang_{debug,release}`、`darwin_clang_{debug,release}`；
+  删除所有 `source load_msvc_env.sh` 与 `msvc_*` job。
+- Windows 上只管"把编译器装上"：
+  - clang-cl：`choco upgrade llvm --version=22.1.8 --allow-downgrade -y --no-progress`，
+    并断言 `clang-cl --version` 匹配 `clang version 22\.`（runner 自带 LLVM 20，VS 18 的 MSVC STL 14.52 会报 STL1000）；
+  - MinGW：`C:\msys64\usr\bin\bash -lc "pacman -S --noconfirm mingw-w64-x86_64-gcc ... mingw-w64-x86_64-make"`，
+    再把 `C:\msys64\mingw64\bin` 写入 `$env:GITHUB_PATH`。
+- `msvc_*`、`win_clang_msvc_*`、`win_clang_mingw_*` 留在本地构建（后两者的 preset 缓存了本机
+  `D:/Programs/LLVM_msvc/bin/clang.exe`），`script/load_msvc_env.sh` 保留为**仅本地**脚本。
+
+**验证方式**
+- `bash -n script/*.sh`、YAML 解析；`grep -n 'load_msvc_env' .github/workflows/build-release.yml` 无命中。
+- 本地：`source script/load_msvc_env.sh && cmake --preset msvc_x64_debug` 仍通过（本地链路未被破坏）。
+
+**适用范围**
+- GitHub Actions 托管 runner 上的 Windows 构建；Linux/macOS 与本机 MSVC 构建不受影响。
+  限定 clang ≥ 22 + VS 18（MSVC STL 14.52）；更老的 clang 会触发 STL1000，与 vcvars 无关。
+
+**关联**
+- `.github/workflows/build-release.yml`、`CMakePresets.json`（`win_clang_cl_base` 只继承 `windows_base`，
+  不依赖 `D:/Programs/LLVM_msvc`）、`script/load_msvc_env.sh`、`README.md`、`docs/usage.md`。
+- 参考：`E:\code\origin\.github\workflows\cmake-multi-cmake-presets.yml`；上文「CI 直接用 CMakePresets，
+  但 MSVC 预设必须先准备 `cl.exe` 环境」是本地链路的说明，CI 已改走 clang-cl。
+
 

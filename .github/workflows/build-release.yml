@@ -1,23 +1,28 @@
 name: Build & Release
 
-# 触发方式：
-#   1. 推送形如 v1.0.0 的 tag     -> 构建全部预设，并把压缩包发布到 GitHub Release
-#   2. 手动 workflow_dispatch     -> 只构建并上传 artifact，不创建 Release
+# 结构对齐 origin 的 .github/workflows/cmake-multi-cmake-presets.yml：
+#   matrix(os, preset, compiler) -> 装编译器 -> cmake --preset -> cmake --build --preset -> 打包 -> artifact
+#   tag 触发时 release job 汇总所有包发布到 GitHub Release。
 #
 # 构建入口就是 CMakePresets.json（cmake --preset / cmake --build --preset），
-# 不经过 script/cmake_tools.sh：CI 只关心"配置 → 构建 → 安装 → 打包"这条最小链路。
-# 唯一的例外是 Windows 的 MSVC 预设：Ninja + cl.exe 没有 vcvars 环境时 CMake 找不到
-# cl.exe（报 "cl.exe is not a full path and was not found in the PATH"），所以那一步
-# 先 source script/load_msvc_env.sh 把 INCLUDE/LIB/PATH 准备好，构建本身仍走 preset。
-#
-# CI 只覆盖能在 GitHub 托管 runner 上直接跑通的预设：
-#   win_clang_cl_* / win_clang_msvc_* 依赖 clang >= 22 且 toolchain 指向本机的
-#   D:/Programs/LLVM_msvc，托管 runner 上没有这套环境，因此不纳入 CI，仍在本地构建。
+# 不经过 script/cmake_tools.sh，也不需要 script/load_msvc_env.sh：
+#   - Windows 侧用 clang-cl（LLVM 22）和 MinGW（MSYS2）两种编译器；
+#     clang-cl 会自行定位 MSVC 的 INCLUDE/LIB（走 registry），所以不需要 vcvars/vswhere；
+#   - msvc_*（cl.exe + Ninja）必须先把 vcvars 环境导入进程，托管 runner 上要额外
+#     依赖 ilammy/msvc-dev-cmd 之类的手段，因此不放进 CI，仍由本机
+#     script/load_msvc_env.sh + cmake --preset 构建；
+#   - win_clang_msvc_* / win_clang_mingw_* 的 CMakePresets 里缓存了本机
+#     D:/Programs/LLVM_msvc/bin/clang.exe，托管 runner 上没有这套路径，同样只本地构建。
 
 on:
   push:
+    branches:
+      - master
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - master
   workflow_dispatch:
 
 permissions:
@@ -35,111 +40,117 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # ---- Windows: MSVC ----
+          # ---- Windows: clang-cl ----
           - os: windows-latest
-            preset: msvc_x64_debug
+            preset: win_clang_cl_release
+            compiler: clang
           - os: windows-latest
-            preset: msvc_x64_release
-          - os: windows-latest
-            preset: msvc_x86_debug
-          - os: windows-latest
-            preset: msvc_x86_release
+            preset: win_clang_cl_debug
+            compiler: clang
           # ---- Windows: MinGW ----
           - os: windows-latest
-            preset: win_mingw_debug
-          - os: windows-latest
             preset: win_mingw_release
-          # ---- Linux ----
-          - os: ubuntu-latest
-            preset: linux_gnu_debug
+            compiler: mingw
+          - os: windows-latest
+            preset: win_mingw_debug
+            compiler: mingw
+          # ---- Linux: gcc ----
           - os: ubuntu-latest
             preset: linux_gnu_release
+            compiler: gcc
           - os: ubuntu-latest
-            preset: linux_clang_debug
+            preset: linux_gnu_debug
+            compiler: gcc
+          # ---- Linux: clang ----
           - os: ubuntu-latest
             preset: linux_clang_release
-          # ---- macOS ----
-          - os: macos-latest
-            preset: darwin_clang_debug
-          - os: macos-latest
+            compiler: clang
+          - os: ubuntu-latest
+            preset: linux_clang_debug
+            compiler: clang
+          # ---- macOS: clang ----
+          - os: macos-15
             preset: darwin_clang_release
+            compiler: clang
+          - os: macos-15
+            preset: darwin_clang_debug
+            compiler: clang
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Resolve package tag
-        id: version
+      - name: Set reusable strings
+        id: strings
         shell: bash
         run: |
+          # 包名前缀里的版本：tag 用 tag 名（去掉 v），其余用 dev+g<sha7>。
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            tag="${GITHUB_REF_NAME}"
+            pkg_version="${GITHUB_REF_NAME#v}"
           else
-            tag="manual-$(date +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+            pkg_version="dev+g${GITHUB_SHA::7}"
           fi
-          echo "tag=${tag}" >>"${GITHUB_OUTPUT}"
+          echo "pkg-version=${pkg_version}" >>"${GITHUB_OUTPUT}"
+          echo "dist-dir=${{ github.workspace }}/out/pkg" >>"${GITHUB_OUTPUT}"
+          echo "Package version: ${pkg_version}"
 
-      - name: Enable MinGW on PATH (win_mingw_*)
-        if: contains(matrix.preset, 'win_mingw')
-        shell: bash
+      - name: Update MinGW via MSYS2 (Windows GCC only)
+        if: matrix.os == 'windows-latest' && matrix.compiler == 'mingw'
         run: |
-          # windows runner 自带 MinGW，位置随镜像版本略有差异，这里逐个探测。
-          found=1
-          for dir in "C:/mingw64/bin" "C:/msys64/mingw64/bin"; do
-            if [ -x "${dir}/mingw32-make.exe" ]; then
-              echo "Using MinGW: ${dir}"
-              echo "${dir}" >>"${GITHUB_PATH}"
-              found=0
-            fi
-          done
-          if [ ${found} -ne 0 ]; then
-            echo "::error::mingw32-make.exe not found, win_mingw preset cannot be built on this runner."
-            exit 1
-          fi
+          C:\msys64\usr\bin\bash -lc "pacman -Sy --noconfirm"
+          C:\msys64\usr\bin\bash -lc "pacman -S --noconfirm mingw-w64-x86_64-gcc"
+          C:\msys64\usr\bin\bash -lc "pacman -S --noconfirm mingw-w64-x86_64-make"
+          echo "C:\msys64\mingw64\bin" >> $env:GITHUB_PATH
+
+      - name: Install LLVM 22 for clang-cl (Windows only)
+        if: matrix.os == 'windows-latest' && matrix.compiler == 'clang'
+        shell: pwsh
+        run: |
+          # windows-2025 自带 LLVM 20，而 VS 18 的 MSVC STL 14.52 要求 clang >= 22，
+          # 过旧会在编译标准库头时触发 STL1000。固定装 22.1.8 并校验版本。
+          choco upgrade llvm --version=22.1.8 --allow-downgrade -y --no-progress
+          clang-cl --version
+          if (-not ((clang-cl --version | Out-String) -match 'clang version 22\.')) {
+            throw 'clang-cl 22.x is required for the win_clang_cl preset (MSVC STL 14.52 needs Clang 22+).'
+          }
 
       - name: Toolchain info
         shell: bash
         run: |
           cmake --version | head -1
-          command -v ninja >/dev/null 2>&1 && ninja --version | sed 's/^/ninja /'
           (gcc --version 2>/dev/null | head -1) || true
           (clang --version 2>/dev/null | head -1) || true
+          (clang-cl --version 2>/dev/null | head -1) || true
 
-      - name: Configure / build / install by preset
+      - name: Configure CMake
+        shell: bash
+        # Windows 默认的 pwsh 会把 -DVAR=x.y.z 拆成多个参数，统一用 bash 传参更稳。
+        run: |
+          set -eo pipefail
+          cmake --preset="${{ matrix.preset }}"
+
+      - name: Build And Install
         shell: bash
         run: |
           set -eo pipefail
-          preset="${{ matrix.preset }}"
+          # buildPreset 的 targets 是 ["all", "install"]，安装前缀 = preset 的 installDir（release/<preset>）。
+          cmake --build --preset="${{ matrix.preset }}_build"
 
-          # MSVC 预设：先把 cl.exe 环境准备好（Ninja 生成器不会自己找 vcvars）。
-          case "${preset}" in
-          msvc_x86_debug | msvc_x86_release)
-            export ARCHITECTURE=x86
-            source ./script/load_msvc_env.sh
-            ;;
-          msvc_x64_debug | msvc_x64_release)
-            export ARCHITECTURE=x64
-            source ./script/load_msvc_env.sh
-            ;;
-          esac
-
-          # install 目标在 preset 的 buildPresets 里（targets: ["all", "install"]），
-          # 安装前缀来自 configure preset 的 installDir = release/<preset>。
-          cmake --preset "${preset}"
-          cmake --build --preset "${preset}_build"
-
-      - name: Package
+      - name: Package install tree
+        id: package
         shell: bash
         run: |
-          ./script/package.sh --preset "${{ matrix.preset }}" --tag "${{ steps.version.outputs.tag }}"
+          set -eo pipefail
+          ./script/package.sh --preset "${{ matrix.preset }}" --tag "${{ steps.strings.outputs.pkg-version }}"
+          ls -lh "${{ steps.strings.outputs.dist-dir }}"
 
-      - name: Upload artifact
+      - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: third_lib-${{ matrix.preset }}
+          name: third_lib-package-${{ matrix.preset }}
           path: out/pkg/*
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
   release:
     name: Publish release
@@ -150,15 +161,20 @@ jobs:
       - name: Download all packages
         uses: actions/download-artifact@v4
         with:
-          path: out/pkg
+          pattern: third_lib-package-*
+          path: dist
           merge-multiple: true
 
-      - name: Show packages
-        run: ls -l out/pkg
+      - name: List packages
+        shell: bash
+        run: |
+          set -eo pipefail
+          ls -lh dist
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: out/pkg/*
+          files: dist/*
           fail_on_unmatched_files: true
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
