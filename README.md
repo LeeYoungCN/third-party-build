@@ -51,6 +51,7 @@
 | `.github/workflows/build-release.yml` | CI：12 个预设矩阵构建、打包，打 tag 时发布到 GitHub Release |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到已生成的 `release/*/cmake/`（并删除过期片段） |
 | `release/<preset>/` | 交付产物（入库），origin 的 `third_party/<preset>` 拷贝自这里 |
+| `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
 
 ## 与 origin 的对应关系（2026-11-28 对照结果）
 
@@ -81,8 +82,8 @@
 ./script/package.sh --preset=linux_gnu_release   # 不带 --tag 时用当天日期
 ```
 
-压缩包内就是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`utils/`、`cmake/`），
-解压到消费方的 `third_party/<preset>` 即可：
+压缩包内是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`utils/`、`cmake/`）
+外加一份 `USAGE.md`（即 `docs/usage.md` 使用说明），解压到消费方的 `third_party/<preset>` 即可：
 
 ```bash
 unzip third_lib-win_mingw_debug-v1.0.0.zip -d origin/third_party/win_mingw_debug

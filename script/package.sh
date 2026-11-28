@@ -2,7 +2,8 @@
 # 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
-# 归档内容就是 release/<preset>/ 下的全部文件（cjson/、googletest/、utils/、cmake/），
+# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/、utils/、cmake/）
+#              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
 #   unzip third_lib-win_mingw_debug-v1.0.0.zip -d third_party/win_mingw_debug
 #
@@ -47,6 +48,8 @@ function print_help() {
     echo "    out/pkg/third_lib-<preset>-<tag>.zip      (Windows)"
     echo "    out/pkg/third_lib-<preset>-<tag>.tar.gz   (Linux / macOS)"
     echo "    out/pkg/third_lib-<preset>-<tag>.<ext>.sha256"
+    echo ""
+    echo "Archive content: release/<preset>/* + USAGE.md (docs/usage.md)"
 }
 
 function init_package_preset() {
@@ -147,37 +150,61 @@ function package_preset_dir() {
     rm -f "${package_file}" "${package_file}.sha256"
     mkdir -p "${PACKAGE_ROOT_DIR}"
 
-    # 归档内条目：release/<preset>/ 下所有非隐藏文件（cjson/ googletest/ utils/ cmake/）
+    # 归档目录：先拷一份到临时目录，这样能把仓库里的文档也放进压缩包顶层
+    # （cmake -E tar 只能归档当前目录下的真实路径，加不了外部文件）。
+    local stage_dir="${PACKAGE_ROOT_DIR}/.stage/${package_name}"
+    rm -rf "${stage_dir}"
+    mkdir -p "${stage_dir}"
+    if ! cp -a "${preset_dir}/." "${stage_dir}/"; then
+        print_log "Copy [${preset_dir}] to [${stage_dir}] failed." error
+        rm -rf "${stage_dir}"
+        exit 1
+    fi
+
+    local doc_file="${ROOT_DIR}/docs/usage.md"
+    if [ -f "${doc_file}" ]; then
+        if ! cp "${doc_file}" "${stage_dir}/USAGE.md"; then
+            print_log "Copy [${doc_file}] to [${stage_dir}/USAGE.md] failed." error
+            rm -rf "${stage_dir}"
+            exit 1
+        fi
+    else
+        print_log "[${doc_file}] not exist, package without usage doc." warning
+    fi
+
+    # 归档内条目：临时目录下所有非隐藏文件（cjson/ googletest/ utils/ cmake/ USAGE.md）
     local entries=()
     local entry
-    for entry in "${preset_dir}"/*; do
+    for entry in "${stage_dir}"/*; do
         if [ -e "${entry}" ]; then
             entries+=("$(basename "${entry}")")
         fi
     done
     if [ ${#entries[@]} -eq 0 ]; then
-        print_log "[${preset_dir}] is empty." error
+        print_log "[${stage_dir}] is empty." error
+        rm -rf "${stage_dir}"
         exit 1
     fi
 
     print_log "Packing [${preset_dir}] -> [${package_file}]" info
+    local pack_result=0
     if [ "${package_ext}" == "zip" ]; then
         # cmake -E tar 在到处都有（Git Bash / CI 上不保证有 zip 与 7z）
-        if ! (
-            cd "${preset_dir}" || exit 1
+        (
+            cd "${stage_dir}" || exit 1
             cmake -E tar "cf" "${package_file}" --format=zip -- "${entries[@]}"
-        ); then
-            print_log "Package [${package_file}] failed." error
-            exit 1
-        fi
+        ) || pack_result=1
     else
-        if ! (
-            cd "${preset_dir}" || exit 1
+        (
+            cd "${stage_dir}" || exit 1
             cmake -E tar "czf" "${package_file}" -- "${entries[@]}"
-        ); then
-            print_log "Package [${package_file}] failed." error
-            exit 1
-        fi
+        ) || pack_result=1
+    fi
+    rm -rf "${stage_dir}"
+
+    if [ ${pack_result} -ne 0 ]; then
+        print_log "Package [${package_file}] failed." error
+        exit 1
     fi
 
     write_sha256 "${package_file}"
