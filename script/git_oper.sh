@@ -1,4 +1,24 @@
 #!/usr/bin/env bash
+# Git 常用操作封装：pull / push 带错误分类的自动重试。
+#
+# 与旧版的区别：
+#   1. push 必须能指定要推的分支或 tag（默认推当前分支），不再无脑 `git push -f`；
+#   2. 默认**不**强推，只有显式 --force 才加 --force；
+#   3. 重试只针对网络类失败；像 non-fast-forward / 冲突这类需要人处理的错误立即退出，
+#      避免像旧版那样在冲突时无限刷 “将在 5 秒后重试”。
+#
+# 用法：
+#   ./script/git_oper.sh pull  [--remote <name>] [--branch <name>] [--no-retry]
+#   ./script/git_oper.sh push  [<branch|tag>] [--force] [--dry-run] [--no-retry] [--remote <name>]
+#   ./script/git_oper.sh list
+#
+# 例子：
+#   ./script/git_oper.sh push master              # 推本地 master 到 origin/master
+#   ./script/git_oper.sh push v1.0.0              # 推本地 tag v1.0.0
+#   ./script/git_oper.sh push v1.0.0 --force      # tag 改指了其它提交后重推
+#   ./script/git_oper.sh push feature-x           # 推任意本地分支
+#   ./script/git_oper.sh push master --dry-run    # 只打印将执行的命令
+#
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -12,59 +32,283 @@ source "${SCRIPT_DIR}/common_func.sh"
 
 cd "${ROOT_DIR}" || exit 1
 
-# 定义重试间隔时间(秒)
-RETRY_DELAY=5
+# 重试间隔(秒)，可用环境变量覆盖
+RETRY_DELAY="${GIT_OPER_RETRY_DELAY:-5}"
+
+# ---------- 参数解析 ----------
+
+function print_help() {
+    cat <<'EOF'
+Usage:
+  script/git_oper.sh pull  [--remote <name>] [--branch <name>] [--no-retry]
+  script/git_oper.sh push  [<branch|tag>] [--force] [--dry-run] [--no-retry] [--remote <name>]
+  script/git_oper.sh list
+
+Commands:
+  pull    git pull --rebase（网络类错误自动重试）
+  push    推送指定分支或 tag；不带 ref 时推当前分支
+  list    列出本地分支与 tag
+
+Options:
+  --remote <name>  远端名，默认 origin
+  --branch <name>  pull 的远端分支，默认当前分支的上游
+  --force          push 时加 --force（tag 改指、覆盖远端历史时才用）
+  --dry-run        只打印将要执行的命令，不真正执行
+  --no-retry       只执行一次，不自动重试
+  -h, --help       显示本帮助
+
+Environment:
+  GIT_OPER_RETRY_DELAY  重试间隔秒数，默认 5
+EOF
+}
+
+function invalid_param() {
+    print_log "Invalid param [$1]. Try: script/git_oper.sh --help" error
+    exit 1
+}
+
+# 网络/服务端瞬时故障才值得重试；其余（rejected、冲突、鉴权失败）重试也没用
+function is_transient_error() {
+    local output="$1"
+    if printf '%s' "${output}" | grep -Eqi \
+        'could not resolve host|could not read from remote repository|connection (reset|refused|timed out)|failed to connect|rpc failed|early eof|remote end hung up|unable to access|ssl|tls|proxy|timed out|temporary failure|5[0-9]{2} (bad gateway|service unavailable|gateway time-?out)'; then
+        return 0
+    fi
+    return 1
+}
+
+# 给需要人工处理的失败补一句下一步该干嘛
+function print_failure_hint() {
+    local output="$1"
+    if printf '%s' "${output}" | grep -Eqi 'non-fast-forward|fetch first|\[rejected\]'; then
+        print_log "远端有新提交：先执行 ./script/git_oper.sh pull，确认后再推；确实要覆盖远端，加 --force。" error
+    elif printf '%s' "${output}" | grep -Eqi 'unmerged|conflict|rebase in progress|rebase-merge|rebase-apply'; then
+        print_log "当前处于冲突/rebase 中途：先按 git status 的提示解决，或 git rebase --abort 放弃，再重新推送。" error
+    elif printf '%s' "${output}" | grep -Eqi 'authentication failed|permission denied|403|401|invalid username or password'; then
+        print_log "鉴权失败：检查 git credential / token 是否有效。" error
+    elif printf '%s' "${output}" | grep -Eqi 'protected branch|gh006|required status'; then
+        print_log "分支保护拒绝推送：走 PR，或先在仓库设置里放宽保护规则。" error
+    fi
+}
+
+# ---------- push ----------
+
+# 把用户输入解析成 refs/... 全名。结果写进 PUSH_REF_TYPE / PUSH_REF_NAME
+# （不通过 stdout 回传，因为 print_log 也写 stdout，捕获会混进日志）
+PUSH_REF_TYPE=""
+PUSH_REF_NAME=""
+
+function resolve_push_ref() {
+    local ref="$1"
+
+    if [ -z "${ref}" ]; then
+        ref="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)"
+        if [ -z "${ref}" ]; then
+            print_log "HEAD 处于 detached 状态，请显式指定分支或 tag：push <branch|tag>" error
+            return 1
+        fi
+        print_log "未指定 ref，使用当前分支 [${ref}]" info
+    fi
+
+    if git show-ref --verify --quiet "refs/tags/${ref}"; then
+        PUSH_REF_TYPE="tag"
+        PUSH_REF_NAME="${ref}"
+        return 0
+    fi
+    if git show-ref --verify --quiet "refs/heads/${ref}"; then
+        PUSH_REF_TYPE="branch"
+        PUSH_REF_NAME="${ref}"
+        return 0
+    fi
+
+    print_log "本地没有名为 [${ref}] 的分支或 tag。可用的有：" error
+    git for-each-ref --format='  %(refname:short)  (%(objecttype))' refs/heads refs/tags | sed -n '1,20p'
+    return 1
+}
 
 function git_push() {
-    print_log "开始尝试执行git push -f, 将持续重试直到成功..."
-    print_log "重试间隔: $RETRY_DELAY 秒"
-    print_log "按Ctrl+C可终止脚本"
+    local ref="$1"
+    local remote="$2"
+    local force="$3"
+    local dry_run="$4"
+    local retry="$5"
 
-    # 循环执行循环执行git push -f
+    local type name
+    resolve_push_ref "${ref}" || exit 1
+    type="${PUSH_REF_TYPE}"
+    name="${PUSH_REF_NAME}"
+
+    local -a cmd=(git push "${remote}")
+    if [ "${force}" = "yes" ]; then
+        cmd+=(--force)
+    fi
+    if [ "${type}" = "tag" ]; then
+        cmd+=("refs/tags/${name}:refs/tags/${name}")
+    else
+        cmd+=("refs/heads/${name}:refs/heads/${name}")
+    fi
+
+    if [ "${dry_run}" = "yes" ]; then
+        print_log "dry-run: $(printf '%q ' "${cmd[@]}")" info
+        return 0
+    fi
+
+    print_log "push ${type} [${name}] -> ${remote}" info
     while true; do
-        # 执行git push -f并捕获退出码
-        git push -f
-        exit_code=$?
+        local output
+        output="$("${cmd[@]}" 2>&1)"
+        local code=$?
+        [ -n "${output}" ] && printf '%s\n' "${output}"
 
-        # 检查命令是否成功执行
-        if [ $exit_code -eq 0 ]; then
-            print_log "✅ git push -f 执行成功!"
-            exit 0
-        else
-            print_log "❌ git push -f 执行失败，退出码: $exit_code"
-            print_log "将在 $RETRY_DELAY 秒后重试..."
-            sleep $RETRY_DELAY
+        if [ ${code} -eq 0 ]; then
+            print_log "push ${type} [${name}] 成功" info
+            return 0
         fi
+
+        print_log "push ${type} [${name}] 失败，退出码: ${code}" error
+        print_failure_hint "${output}"
+
+        if [ "${retry}" != "yes" ] || ! is_transient_error "${output}"; then
+            return ${code}
+        fi
+        print_log "网络类失败，将在 ${RETRY_DELAY} 秒后重试（Ctrl+C 终止）..." info
+        sleep "${RETRY_DELAY}"
     done
 }
+
+# ---------- pull ----------
 
 function git_pull() {
-    print_log "开始尝试执行git pull --rebase, 将持续重试直到成功..."
-    print_log "重试间隔: $RETRY_DELAY 秒"
-    print_log "按Ctrl+C可终止脚本"
+    local remote="$1"
+    local branch="$2"
+    local retry="$3"
 
-    # 循环执行循环执行git push -f
+    local -a cmd=(git pull --rebase)
+    if [ -n "${remote}" ]; then
+        cmd+=("${remote}")
+    fi
+    if [ -n "${branch}" ]; then
+        cmd+=("${branch}")
+    fi
+
+    print_log "pull: $(printf '%q ' "${cmd[@]}")" info
     while true; do
-        # 执行git push -f并捕获退出码
-        git pull --rebase
-        exit_code=$?
+        local output
+        output="$("${cmd[@]}" 2>&1)"
+        local code=$?
+        [ -n "${output}" ] && printf '%s\n' "${output}"
 
-        # 检查命令是否成功执行
-        if [ $exit_code -eq 0 ]; then
-            print_log "✅ git pull --rebase 执行成功!"
-            exit 0
-        else
-            print_log "❌ git pull --rebase 执行失败，退出码: $exit_code"
-            print_log "将在 $RETRY_DELAY 秒后重试..."
-            sleep $RETRY_DELAY
+        if [ ${code} -eq 0 ]; then
+            print_log "pull 成功" info
+            return 0
         fi
+
+        print_log "pull 失败，退出码: ${code}" error
+        print_failure_hint "${output}"
+
+        if [ "${retry}" != "yes" ] || ! is_transient_error "${output}"; then
+            return ${code}
+        fi
+        print_log "网络类失败，将在 ${RETRY_DELAY} 秒后重试（Ctrl+C 终止）..." info
+        sleep "${RETRY_DELAY}"
     done
 }
 
-if [ "$1" == "pull" ]; then
-    git_pull
-elif [ "$1" == "push" ]; then
-    git_push
-else
-    print_log "Input invalid!"
+# ---------- list ----------
+
+function git_list() {
+    local current
+    current="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)"
+
+    print_log "本地分支：" info
+    git for-each-ref --format='  %(refname:short) %(HEAD)' refs/heads | sed 's/ *$//'
+    if [ -n "${current}" ]; then
+        print_log "当前分支: ${current}" info
+    else
+        print_log "当前处于 detached HEAD: $(git rev-parse --short HEAD 2>/dev/null)" error
+    fi
+
+    print_log "本地 tag（按版本排序）：" info
+    git for-each-ref --sort=-creatordate --format='  %(refname:short)  -> %(objectname:short)' refs/tags | sed -n '1,20p'
+}
+
+# ---------- 入口 ----------
+
+if [ $# -eq 0 ]; then
+    print_help
+    exit 1
 fi
+
+command="$1"
+shift
+
+case "${command}" in
+pull)
+    arg_remote=""
+    arg_branch=""
+    arg_retry="yes"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --remote)
+            [ $# -ge 2 ] || invalid_param "--remote needs a value"
+            arg_remote="$2"
+            shift 2
+            ;;
+        --remote=*) arg_remote="${1#*=}"; shift ;;
+        --branch)
+            [ $# -ge 2 ] || invalid_param "--branch needs a value"
+            arg_branch="$2"
+            shift 2
+            ;;
+        --branch=*) arg_branch="${1#*=}"; shift ;;
+        --no-retry) arg_retry="no"; shift ;;
+        -h | --help) print_help; exit 0 ;;
+        *) invalid_param "$1" ;;
+        esac
+    done
+    git_pull "${arg_remote}" "${arg_branch}" "${arg_retry}"
+    ;;
+push)
+    arg_ref=""
+    arg_remote="origin"
+    arg_force="no"
+    arg_dry_run="no"
+    arg_retry="yes"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --remote)
+            [ $# -ge 2 ] || invalid_param "--remote needs a value"
+            arg_remote="$2"
+            shift 2
+            ;;
+        --remote=*) arg_remote="${1#*=}"; shift ;;
+        --force) arg_force="yes"; shift ;;
+        --dry-run) arg_dry_run="yes"; shift ;;
+        --no-retry) arg_retry="no"; shift ;;
+        -h | --help) print_help; exit 0 ;;
+        -*)
+            invalid_param "$1"
+            ;;
+        *)
+            if [ -n "${arg_ref}" ]; then
+                invalid_param "$1 (一次只能推一个分支或 tag)"
+            fi
+            arg_ref="$1"
+            shift
+            ;;
+        esac
+    done
+    git_push "${arg_ref}" "${arg_remote}" "${arg_force}" "${arg_dry_run}" "${arg_retry}"
+    ;;
+list)
+    git_list
+    ;;
+-h | --help | help)
+    print_help
+    ;;
+*)
+    print_log "Input invalid! command=[${command}]" error
+    print_help
+    exit 1
+    ;;
+esac
