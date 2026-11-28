@@ -129,12 +129,12 @@ git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 12
 ## 消费方一键接入 `cmake/third_lib.cmake`
 
 每个 `release/<preset>/cmake/third_lib.cmake`（同时也是压缩包顶层的 `cmake/third_lib.cmake`）
-是给消费方用的入口：一次 `include`，自动识别包目录、自动加载存在的包、建好 imported target，
-消费方不再手写 `*_PATH` / `*_INC_PATH` / `*_LIB_PATH`，也不用判断哪个库有没有编出来。
+是给消费方用的入口：一次 `include`，自动识别包目录、**自动选预设**、自动加载存在的包、建好 imported target，
+消费方不再手写 `*_PATH` / `*_INC_PATH` / `*_LIB_PATH`，也不用 `CMAKE_PRESET`（不是每个项目都有这个变量）。
 
 ```cmake
-# 包根目录（= release/<preset>，origin 里就是 third_party/<preset>）
-set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party/${CMAKE_PRESET}")
+# 只指向“放多个预设的目录”（origin 里是 third_party/，本仓是 release/）
+set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")
 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")
 
 third_lib_add_packages()                 # 自动加载该目录下存在的全部包
@@ -158,9 +158,14 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 行为细节：
 
 - **包根目录解析顺序**：显式 `THIRD_LIB_ROOT` → 已定义的 `CMAKE_THIRD_PARTY_PATH` → 本文件所在目录的上一级。
-  目录名形如 `*_debug` / `*_release` 时自动回填 `CMAKE_PRESET`。
-- 传进来的是**多预设父目录**（`third_party/` 而不是 `third_party/<preset>`）且定义了 `CMAKE_PRESET` 时，
-  自动下钻到 `<root>/<preset>`（前提是脚本本身能被 include 到，例如把 `third_lib.cmake` 放在 `<root>/cmake/`）。
+- **单预设目录**（`third_party/msvc_x64_release` 这类，目录名是预设名）：直接用。
+- **多预设父目录**（`third_party/`、`release/`）：自动挑预设，顺序 = `THIRD_LIB_PRESET` 显式指定 →
+  沿用消费方已有的 `CMAKE_PRESET` → 按消费方编译器/构建类型推断（MSVC x64 → `msvc_x64_*`、
+  clang-cl → `win_clang_cl_*`、MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`…，`CMAKE_BUILD_TYPE`
+  含 `debug` 取 `_debug`）→ 同族/同类型退让 → 唯一候选；都不行则报错并列出可用预设。
+  选中会打印 `third_lib: 选择预设 <p>（原因）`，脚本不会改消费方的 `CMAKE_PRESET`。
+- 多预设父目录要求 `<root>/cmake/third_lib.cmake` 存在：本仓由 `script/refresh_config_file.sh`
+  生成 `release/cmake/third_lib.cmake`；同步到 origin 时拷成 `third_party/cmake/third_lib.cmake`。
 - 解压 GitHub Release 压缩包后，压缩包顶层就有 `cmake/third_lib.cmake`，
   直接 `-DTHIRD_LIB_ROOT=<解压目录>` 或 `set(THIRD_LIB_ROOT ...)` 即可零配置接入。
 - 还有 `THIRD_LIB_AUTOLOAD=ON`：include 时立即加载全部包（等价于省略 `third_lib_add_packages()`）。
@@ -171,4 +176,5 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 origin 的 `src/CMakeLists.txt` 只从 `third_party/<preset>/googletest` 取 gtest
 （`CMAKE_PREFIX_PATH` + `find_package(GTest QUIET)`，找不到才走 `FetchContent`）。
 `third_party/<preset>/cmake/*.cmake` 保留作兼容；想省掉路径拼装时，可以按上面的方式直接
-`include("${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake")` 再 `third_lib_add_packages()`。
+`include("${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake")` 再 `third_lib_add_packages()`
+（把 `THIRD_LIB_ROOT` 指向 `third_party` 则连 `<preset>` 都不用写）。

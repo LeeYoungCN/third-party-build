@@ -324,6 +324,7 @@
   `third_party/<preset>`、`release/<preset>` 都是这种目录，顶层就有 `cmake/third_lib.cmake`。
 - 多预设用法：把 `third_lib.cmake` 放到多预设父目录的 `cmake/` 下（例如 `<root>/cmake/third_lib.cmake`），
   再 `include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")`；脚本看到 `<root>/<preset>/cmake` 存在时会自动下钻。
+  （注：下钻的判据后来改成按消费方编译器/构建类型推断，不再要求 `CMAKE_PRESET`，见下一节。）
 - 根目录解析顺序固定为 `THIRD_LIB_ROOT` → `CMAKE_THIRD_PARTY_PATH` → 脚本自身位置的上一级，
   并且父目录名匹配 `_debug$|_release$` 时反推 `CMAKE_PRESET`。
 
@@ -402,4 +403,51 @@
 
 **关联**
 - `script/package.sh` 的 `package_preset_dir()`；`docs/usage.md`。
+
+## 2026-11-28 消费方不该被要求提供 `CMAKE_PRESET`：预设交给脚本自己推断
+
+**现象**
+- 第一版 `third_lib.cmake` 要求消费方写
+  `set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party/${CMAKE_PRESET}")`，
+  或依赖消费方已定义 `CMAKE_PRESET` 才能从多预设父目录下钻。
+- 用户反馈：要这个脚本的目的恰恰是**消除**消费方的 `CMAKE_PRESET`，"并不是每一个项目都有这个变量"。
+
+**根因**
+- `CMAKE_PRESET` 是本仓/origin 自己 `preset_info.cmake` 约定的变量，不是 CMake 内建变量；
+  让通用接入脚本依赖它，等于把本仓的私有约定强加给所有消费方。
+- 正确的信息来源是消费方本来就有的东西：`CMAKE_CXX_COMPILER_ID`、`MSVC`、
+  `CMAKE_CXX_SIMULATE_ID`、`CMAKE_SIZEOF_VOID_P`、`CMAKE_BUILD_TYPE`。
+
+**修复/规避**
+- `cmake/config/third_lib.cmake` 新增 `_third_lib_preset_family()`（MSVC→`msvc_x86/x64`、
+  clang-cl→`win_clang_cl`、Clang+MSVC ABI→`win_clang_msvc`、Clang+MinGW ABI→`win_clang_mingw`、
+  MinGW→`win_mingw`、macOS→`darwin_clang`、Linux Clang→`linux_clang`、其余→`linux_gnu`）
+  和 `_third_lib_preset_kind()`（`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则 `_release`）。
+- 多预设父目录的选择顺序：`THIRD_LIB_PRESET` 显式 → 消费方已有的 `CMAKE_PRESET`（只读不改）→
+  `族+类型` 精确命中 → 同族同类型 → 同族任意 → 同类型任意 → 唯一候选 → `FATAL_ERROR`
+  （错误信息里列出可用预设并提示用 `THIRD_LIB_PRESET`）。
+- 多预设入口固定为 `<root>/cmake/third_lib.cmake`（`include()` 要求文件真实存在），
+  `script/refresh_config_file.sh` 额外生成 `release/cmake/third_lib.cmake`。
+- `refresh_config_file.sh` 里遍历预设目录的 `find` 必须是 `-mindepth 2 -maxdepth 2`：
+  用 `-mindepth 1` 会把新生成的 `release/cmake/` 也当成预设的 `cmake/` 目录，
+  往里塞 `cjson.cmake`/`googletest.cmake`/`utils.cmake` 这些指向 `<root>/cjson` 的错误片段。
+
+**验证方式**
+- `-DTHIRD_LIB_ROOT=E:/code/third_lib/release` + `CMAKE_BUILD_TYPE=Release`（MSVC）→
+  `选择预设 msvc_x64_release（按编译器/构建类型推断）`；改 `Debug` → `msvc_x64_debug`；
+  `-DTHIRD_LIB_PRESET=msvc_x64_debug` → `（THIRD_LIB_PRESET 指定）`。
+- 单预设目录 `-DTHIRD_LIB_ROOT=<preset>` 仍直接使用，无推断日志。
+- 解压 `third_lib-msvc_x64_release-*.zip` 后当根目录：configure/build 通过，`app.exe` 输出
+  `ok {"v":1}`（dll 需在 `PATH` 或可执行目录）。
+- 写测试时注意：消费方 `CMakeLists.txt` 里若无条件 `set(THIRD_LIB_ROOT ...)`，
+  会遮蔽命令行 `-DTHIRD_LIB_ROOT`（普通变量优先于 cache），测试应写
+  `if (NOT THIRD_LIB_ROOT) set(...) endif()`。
+
+**适用范围**
+- 所有 `include()` 本接入脚本的消费方；`THIRD_LIB_PRESET` 可覆盖推断。
+  脚本只挑同名预设、不切换编译器：MSVC 工程指向 `win_mingw_*` 仍会因 `.lib` / `.dll.a` 命名差异失败。
+
+**关联**
+- `cmake/config/third_lib.cmake`（预设推断段落）、`script/refresh_config_file.sh`、
+  `docs/usage.md` 第 4 节、`README.md`「消费方一键接入」。
 

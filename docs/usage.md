@@ -139,22 +139,27 @@ git clone https://github.com/LeeYoungCN/utils.git code/utils
 ```
 
 它把 `cmake/config/*.cmake` 覆盖/新建到**每个** `release/<preset>/cmake/`，
-并删除目标目录里已不在源清单中的 `*.cmake`（避免孤儿片段被打进发布包）。
+并删除目标目录里已不在源清单中的 `*.cmake`（避免孤儿片段被打进发布包）；
+同时生成多预设入口 `release/cmake/third_lib.cmake`（让消费方只写 `set(THIRD_LIB_ROOT <third_party>)` 即可）。
 
 同步到 origin：
 
 ```bash
 rm -rf ../origin/third_party/<preset>
 cp -a release/<preset> ../origin/third_party/<preset>
+# 多预设入口（脚本自己按编译器挑预设时用）
+mkdir -p ../origin/third_party/cmake
+cp -a release/cmake/third_lib.cmake ../origin/third_party/cmake/
 ```
 
 ---
 
 ## 4. 消费方接入：`cmake/third_lib.cmake`
 
-每个 `<preset>/cmake/third_lib.cmake`（以及压缩包顶层的 `cmake/third_lib.cmake`）是给消费方用的入口。
-一次 `include` 之后，路径、库名、有没有编出来都由脚本自动判断，消费方不再手写
-`*_PATH` / `*_INC_PATH` / `*_LIB_PATH`。
+每个预设的 `cmake/third_lib.cmake`（以及压缩包顶层的 `cmake/third_lib.cmake`、多预设入口
+`release/cmake/third_lib.cmake`）是给消费方用的入口。一次 `include` 之后，路径、库名、
+**该用哪个预设**都由脚本自动判断，消费方不再手写 `*_PATH` / `*_INC_PATH` / `*_LIB_PATH`，
+也**不需要** `CMAKE_PRESET`（不是每个项目都有这个变量）。
 
 ### 最小示例
 
@@ -162,8 +167,9 @@ cp -a release/<preset> ../origin/third_party/<preset>
 cmake_minimum_required(VERSION 3.14)
 project(demo LANGUAGES C CXX)
 
-# 包根目录 = release/<preset>（origin 里是 third_party/<preset>）
-set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party/${CMAKE_PRESET}")
+# 只指向“放多个预设的目录”（origin 里是 third_party/，本仓是 release/）。
+# 也可以直接指向某个预设目录（如 third_party/msvc_x64_release）或解压后的包根目录。
+set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")
 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")
 
 third_lib_add_packages()          # 自动加载该目录下存在的全部包
@@ -175,6 +181,11 @@ target_link_libraries(demo PRIVATE third_lib::cjson third_lib::utils_static)
 add_executable(demo_test test.cpp)
 target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 ```
+
+> 前提：`${THIRD_LIB_ROOT}/cmake/third_lib.cmake` 必须存在。本仓 `release/cmake/third_lib.cmake`
+> 就是多预设入口（由 `script/refresh_config_file.sh` 生成）；同步到 origin 时记得把 `release/cmake/`
+> 也一起拷成 `third_party/cmake/`。
+
 
 ### 可用的 target
 
@@ -189,20 +200,55 @@ target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 
 include 目录、Windows 上的 import lib 与 dll 都由脚本设置好，不需要额外 `include_directories()` / `link_directories()`。
 
-### 包根目录怎么定位
+### 包根目录与预设怎么定位
 
-按顺序：
+包根目录按顺序：
 
 1. 显式设置的 `THIRD_LIB_ROOT`；
 2. 已定义的 `CMAKE_THIRD_PARTY_PATH`（origin 已有这个变量）；
 3. 本脚本所在目录的上一级（即 `cmake/` 的父目录）。
 
-另外：
+拿到根目录后分两种情况：
 
-- 目录名形如 `*_debug` / `*_release` 时自动回填 `CMAKE_PRESET`；
-- 传入的是**多预设父目录**且定义了 `CMAKE_PRESET` 时，自动下钻到 `<root>/<preset>`
-  （前提是脚本本身能被 `include` 到，例如把 `third_lib.cmake` 放在 `<root>/cmake/` 下）；
-- `THIRD_LIB_AUTOLOAD=ON` 时，include 即加载全部包（等价于省略 `third_lib_add_packages()`）。
+- **单预设目录**（目录名形如 `*_debug` / `*_release`，如 `third_party/msvc_x64_release`）：
+  目录名就是预设名，直接使用；
+- **多预设父目录**（如 `third_party/`、`release/`）：按下面的顺序自动挑一个预设：
+
+  1. 消费方显式设置 `THIRD_LIB_PRESET`；
+  2. 消费方自己已经定义了 `CMAKE_PRESET` 且该预设存在时，沿用（兼容 origin）；
+  3. 按消费方**自己的**编译器与构建类型推断完整预设名并精确命中（见下表）；
+  4. 同编译器族 + 同构建类型 → 同族任意 → 同构建类型任意 → 唯一候选；
+  5. 都不行则 `FATAL_ERROR`，并列出可用预设、提示用 `THIRD_LIB_PRESET` 指定。
+
+推断表（消费方的编译器/构建类型 → third_lib 预设）：
+
+| 消费方 | 推断出的 preset |
+| --- | --- |
+| MSVC + 64 位 | `msvc_x64_<debug\|release>` |
+| MSVC + 32 位 | `msvc_x86_<debug\|release>` |
+| clang-cl（`MSVC` 为真但编译器 ID 是 Clang） | `win_clang_cl_*` |
+| Clang 目标 MSVC ABI | `win_clang_msvc_*` |
+| Clang 目标 MinGW ABI | `win_clang_mingw_*` |
+| 其他 Windows 编译器（gcc） | `win_mingw_*` |
+| macOS Clang | `darwin_clang_*` |
+| Linux Clang | `linux_clang_*` |
+| Linux GCC | `linux_gnu_*` |
+
+构建类型后缀：`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则（含空值、`Release`、
+`RelWithDebInfo`、`MinSizeRel`、多配置生成器的首个配置）→ `_release`。
+
+选中后会打印一行，便于排查：
+
+```text
+-- third_lib: 选择预设 msvc_x64_release（按编译器/构建类型推断 msvc_x64_release）-> .../release/msvc_x64_release
+```
+
+其他开关：
+
+- `THIRD_LIB_AUTOLOAD=ON` 时，include 即加载全部包（等价于省略 `third_lib_add_packages()`）；
+- 脚本只写 `THIRD_LIB_PRESET`，不会去改消费方的 `CMAKE_PRESET`（仅当消费方本来就有该变量时才参考它）。
+- 注意：脚本选的是"同名预设"，**不会**替消费方切换编译器；用 MSVC 配置却指向 `win_mingw_release`
+  时，`.dll.a` 与 `.lib` 的命名差异会让 `find_library` 找不到（报错里会说明这一点）。
 
 ### origin 里的两种用法
 
@@ -215,6 +261,14 @@ origin 现状（`src/CMakeLists.txt`）：只从 `third_party/<preset>/googletes
 # 顶层 CMakeLists.txt 已经定义了 CMAKE_THIRD_PARTY_PATH = <src>/third_party/<preset>
 include("${CMAKE_THIRD_PARTY_PATH}/cmake/third_lib.cmake")
 third_lib_add_packages()                       # 或 third_lib_add_package(googletest)
+```
+
+更彻底一点，去掉 `/<preset>`（让脚本自己挑，origin 不需要 `CMAKE_PRESET`）：
+
+```cmake
+set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")   # 多预设父目录
+include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")        # 需要 third_party/cmake/third_lib.cmake
+third_lib_add_package(googletest)
 ```
 
 ### 运行期依赖
@@ -313,9 +367,14 @@ Ninja 生成器不会加载 vcvars。先 `export ARCHITECTURE=x64`（或 `x86`�
 需要 gmock 的工程请自行 `FetchContent`。旧版 `release/*` 里可能残留 `gmock*.lib`，属历史产物。
 
 **9）`include` 报 could not find requested file**
-`include()` 只能解析真实存在的路径。`THIRD_LIB_ROOT` 要指向**预设目录**
-（`third_party/<preset>`、解压后的包根目录、`release/<preset>`），不是它们的父目录；
-父目录用法见第 4 节「包根目录怎么定位」。
+`include()` 只能解析真实存在的路径。要么把 `THIRD_LIB_ROOT` 指向**预设目录**
+（`third_party/<preset>`、解压后的包根目录、`release/<preset>`），要么指向多预设父目录但要保证
+`<root>/cmake/third_lib.cmake` 存在（本仓为 `release/cmake/third_lib.cmake`，
+同步到 origin 时是 `third_party/cmake/third_lib.cmake`）。详见第 4 节「包根目录与预设怎么定位」。
+
+**10）预设选错了 / 想固定某个预设**
+脚本按消费方编译器与构建类型推断；要覆盖就 `-DTHIRD_LIB_PRESET=<preset>`。
+如果消费方自己有 `CMAKE_PRESET` 且对应目录存在，脚本会沿用（只读不改）。
 
 ---
 
@@ -332,8 +391,9 @@ Ninja 生成器不会加载 vcvars。先 `export ARCHITECTURE=x64`（或 `x86`�
 | `cmake/config/*.cmake` | 安装到 `<prefix>/cmake/` 的消费端配置（含 `third_lib.cmake`） |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256` |
-| `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到 `release/*/cmake/` |
+| `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到 `release/*/cmake/`，并生成 `release/cmake/third_lib.cmake` |
 | `script/load_msvc_env.sh` | 用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量 |
-| `release/<preset>/` | 交付产物（入库） |
+| `release/<preset>/` | 交付产物（入库），含 `cmake/third_lib.cmake` |
+| `release/cmake/` | 多预设入口：消费方 `set(THIRD_LIB_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |
 | `README.md` | 项目概览与与 origin 的对应关系 |
