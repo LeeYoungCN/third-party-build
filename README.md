@@ -4,6 +4,9 @@
 用 `ExternalProject` 克隆/编译 `cjson`、`googletest`，安装到 `release/<preset>`；
 把该目录整体拷到 origin 的 `third_party/<preset>` 即可被 origin 使用。
 
+**当前版本：v1.0.0**（`CMakeLists.txt` 里的 `set(THIRD_LIB_VERSION "1.0.0")`）。
+发版就打同名 tag（`v1.0.0`）：CI 会校验 tag 与这个版本号一致，不一致直接失败。
+
 ## 快速开始
 
 在 **Git Bash / MSYS2** 终端里执行（脚本是 bash）。注意：Windows 上 PATH 里的 `bash.exe`
@@ -52,6 +55,8 @@
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到已生成的 `release/*/cmake/`（并删除过期片段） |
 | `release/<preset>/` | 交付产物（入库），origin 的 `third_party/<preset>` 拷贝自这里 |
 | `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
+| `docs/lessons.md` | 踩坑与经验记录（改脚本/CMake 前值得扫一眼） |
+| `CHANGELOG.md` | 版本变更记录，与 `CMakeLists.txt` 的 `THIRD_LIB_VERSION` 对应 |
 
 ## 与 origin 的对应关系（2026-11-28 对照结果）
 
@@ -75,11 +80,12 @@
 单个预设打包（产物不进 git，`out/` 已在 `.gitignore` 里）：
 
 ```bash
-./script/package.sh --preset win_mingw_debug --tag v1.0.0
+./script/package.sh --preset win_mingw_debug
+# 默认版本取 CMakeLists.txt 的 THIRD_LIB_VERSION -> v1.0.0
 # -> out/pkg/third_lib-win_mingw_debug-v1.0.0.zip
 # -> out/pkg/third_lib-win_mingw_debug-v1.0.0.zip.sha256
 
-./script/package.sh --preset=linux_gnu_release   # 不带 --tag 时用当天日期
+./script/package.sh --preset win_mingw_debug --tag v1.0.0-rc1   # 显式覆盖包名里的版本
 ```
 
 压缩包内是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`cmake/`）
@@ -121,9 +127,15 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256   # 校验
 发布流程：
 
 ```bash
+# 1. 先把 CMakeLists.txt 里的 THIRD_LIB_VERSION 改成要发的版本
+#    并同步更新 CHANGELOG.md
+# 2. 打同名 tag 并推送
 git tag v1.0.0
 git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 6 个包 + 对应 .sha256
 ```
+
+CI 第一步会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.0.0` ↔ `1.0.0`），不一致直接失败，
+避免打错版本号；包名里的版本与 tag 完全相同（`third_lib-msvc_x64_release-v1.0.0.zip`）。
 
 **推 tag 时回写 `release/`**：`publish` job 把 6 个 job 的安装树下载下来，`rsync -a --delete`
 同步到 master 的 `release/<preset>/`，然后提交 `ci: refresh release artifacts for <tag> [skip ci]`

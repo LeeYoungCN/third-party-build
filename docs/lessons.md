@@ -1,5 +1,35 @@
 # 经验记录
 
+## 2026-11-28 顶层漏 include `configure_summary.cmake`：configure 成功但没有 `third_lib_build.conf`
+
+**现象**
+- `cmake --preset msvc_x64_release` 返回 0、输出只有编译器探测与 `-- Configuring done`，
+  没有 `===== ThirdParty configure =====` 摘要；`out/build/<preset>/third_lib_build.conf` 不存在。
+- 表面无害，实际 `script/cmake_tools.sh` 的 `init_cmake_env()` 要 source 这个文件，
+  后续 `--build/--install` 会因文件缺失而失败；CI 也拿不到 `third_lib_version` 等值。
+
+**根因**
+- 该 include 在多次改写 `CMakeLists.txt`（对齐 origin → 删 utils → 补 external_project 循环 → 加版本号）时被漏掉。
+  CMake 不会因为“少 include 一个只打印/生成文件的脚本”而报错，所以 configure 永远“成功”。
+
+**修复/规避**
+- 在 `CMakeLists.txt` 的顶层块（`install(FILES ... third_lib.cmake)` 之后、`foreach` 引入三方仓之前）加回：
+  ```cmake
+  if (THIRD_LIB_TOP_LEVEL)
+      include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/configure/configure_summary.cmake)
+  endif()
+  ```
+- 改 `CMakeLists.txt` 后，用“配置日志里有没有 `===== ThirdParty configure =====`”和
+  “`out/build/<preset>/third_lib_build.conf` 是否存在”两条件做最小自检（比只看 exit code 可靠）。
+
+**验证方式**
+- `cmake --preset msvc_x64_release`：日志出现 `-- THIRD_LIB_VERSION: 1.0.0`，
+  `grep third_lib_version out/build/msvc_x64_release/third_lib_build.conf` → `third_lib_version="1.0.0"`；
+  `cmake --build out/build/msvc_x64_release --target help` 里能看到 `cjson`/`googletest` 的 ExternalProject 目标。
+
+**适用范围**
+- third_lib 的顶层 `CMakeLists.txt`（作为顶层工程构建时）；被 `add_subdirectory` 嵌入时不生成该文件属预期。
+
 ## 2026-11-28 third_lib 的 CMake 结构对齐 origin（重命名 + 组件裁剪）
 
 **现象**

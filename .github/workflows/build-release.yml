@@ -81,15 +81,32 @@ jobs:
         id: strings
         shell: bash
         run: |
-          # 包名前缀里的版本：tag 用 tag 名（去掉 v），其余用 dev+g<sha7>。
+          # 包名里的版本：tag 用 tag 名（v1.0.0），其余用 v<THIRD_LIB_VERSION>-dev+g<sha7>。
+          file_version="$(sed -n 's/^set(THIRD_LIB_VERSION "\([^"]*\)".*/\1/p' CMakeLists.txt | head -1)"
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            pkg_version="${GITHUB_REF_NAME#v}"
+            pkg_version="${GITHUB_REF_NAME}"
+          elif [ -n "${file_version}" ]; then
+            pkg_version="v${file_version}-dev+g${GITHUB_SHA::7}"
           else
             pkg_version="dev+g${GITHUB_SHA::7}"
           fi
           echo "pkg-version=${pkg_version}" >>"${GITHUB_OUTPUT}"
+          echo "file-version=${file_version}" >>"${GITHUB_OUTPUT}"
           echo "dist-dir=${{ github.workspace }}/out/pkg" >>"${GITHUB_OUTPUT}"
-          echo "Package version: ${pkg_version}"
+          echo "Package version: ${pkg_version} (CMakeLists.txt: ${file_version:-unset})"
+
+      - name: Verify version matches tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -eo pipefail
+          file_version="${{ steps.strings.outputs.file-version }}"
+          tag_version="${GITHUB_REF_NAME#v}"
+          echo "CMakeLists.txt THIRD_LIB_VERSION: ${file_version:-unset}, tag: ${tag_version}"
+          if [ "${file_version}" != "${tag_version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match THIRD_LIB_VERSION '${file_version}' in CMakeLists.txt"
+            exit 1
+          fi
 
       - name: Update MinGW via MSYS2 (Windows GCC only)
         if: matrix.os == 'windows-latest' && matrix.compiler == 'mingw'

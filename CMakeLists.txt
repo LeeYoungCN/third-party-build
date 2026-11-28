@@ -7,7 +7,12 @@ cmake_minimum_required(VERSION 3.14)
 #   cmake/configure/configure_summary.cmake  生成 <build>/third_lib_build.conf 并打印摘要
 #   cmake/toolchains/                     各平台工具链文件
 #   cmake/external_project/               每个三方仓一个文件
-project(ThirdParty LANGUAGES C CXX)
+
+# 工程版本：发版时改这里。打 tag 时 CI 会校验 tag（v1.0.0）与它一致；
+# script/package.sh 的默认包名版本也取自这里。
+set(THIRD_LIB_VERSION "1.0.0")
+
+project(ThirdParty VERSION ${THIRD_LIB_VERSION} LANGUAGES C CXX)
 
 # 被 add_subdirectory/FetchContent 嵌入时，CMAKE_SOURCE_DIR 指向父项目；
 # 只有作为顶层工程构建时才写全局设置。
@@ -61,6 +66,11 @@ if (THIRD_LIB_TOP_LEVEL)
     # 随 release/<preset> 入库、随压缩包发布（消费方 include 后不再自己拼路径）。
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/cmake/config/third_lib.cmake
             DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR})
+endif()
+
+if (THIRD_LIB_TOP_LEVEL)
+    # 生成 <build>/third_lib_build.conf 并打印 configure 摘要（版本、路径、编译器、flags）。
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/configure/configure_summary.cmake)
 endif()
 
 # 三方仓清单 = include 顺序 = 构建顺序；每个文件用 ExternalProject_Add 定义同名 target。

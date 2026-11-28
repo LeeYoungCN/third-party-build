@@ -11,7 +11,7 @@
             "path": "D:\\Programs\\Git\\bin\\bash.exe"
         }
     },
-    "terminal.integrated.defaultProfile.windows": "git_bash",
+    "terminal.integrated.defaultProfile.windows": "Git Bash",
     "window.zoomLevel": 1,
     "editor.fontFamily": "'JetBrains Mono', Consolas, monospace",
     "editor.fontSize": 18,

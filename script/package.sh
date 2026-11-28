@@ -33,13 +33,19 @@ readonly PACKAGE_ROOT_DIR="${ROOT_DIR}/out/pkg"
 arg_preset=""
 arg_tag=""
 
+# 从 CMakeLists.txt 读工程版本（set(THIRD_LIB_VERSION "1.0.0")），读不到返回空。
+function read_third_lib_version() {
+    sed -n 's/^set(THIRD_LIB_VERSION "\([^"]*\)".*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -1
+}
+
 function print_help() {
     echo "$(basename "$0") [options]"
     echo "Options:"
     echo "    -s, --preset=<preset-name>         Package release/<preset-name>. Required."
     echo "                                       List all presets of this platform: --preset=list"
     echo ""
-    echo "    -t, --tag=<tag>                    Tag used in archive name, default: yyyyMMdd."
+    echo "    -t, --tag=<tag>                    Tag used in archive name, default: v<THIRD_LIB_VERSION>"
+    echo "                                       from CMakeLists.txt (yyyyMMdd if unavailable)."
     echo "                                       Example: v1.0.0 -> third_lib-win_mingw_debug-v1.0.0.zip"
     echo ""
     echo "        --help                         Get help info."
@@ -108,7 +114,14 @@ function init_package_preset() {
     package_preset="${arg_preset}"
     package_tag="${arg_tag}"
     if [ -z "${package_tag}" ]; then
-        package_tag="$(date "+%Y%m%d")"
+        # 默认用 CMakeLists.txt 里的工程版本（带 v 前缀，与 git tag 一致）；
+        # 读不到时退回日期，保证仍能出包。
+        package_version="$(read_third_lib_version)"
+        if [ -n "${package_version}" ]; then
+            package_tag="v${package_version}"
+        else
+            package_tag="$(date "+%Y%m%d")"
+        fi
     fi
     package_name="third_lib-${package_preset}-${package_tag}"
     package_file="${PACKAGE_ROOT_DIR}/${package_name}.${package_ext}"

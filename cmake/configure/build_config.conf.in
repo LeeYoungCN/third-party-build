@@ -4,6 +4,7 @@
 # 否则 source 会写入错误变量，或把脚本已经算好的值清空。
 
 # 构建配置
+third_lib_version="@THIRD_LIB_VERSION@"
 ARCHITECTURE="@ARCHITECTURE@"
 build_config_file="@BUILD_CONFIG_FILE@"
 cmake_preset="@CMAKE_PRESET@"

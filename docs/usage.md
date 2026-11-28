@@ -306,10 +306,12 @@ add_custom_command(TARGET demo POST_BUILD
 ### 单预设打包
 
 ```bash
-./script/package.sh --preset win_mingw_debug --tag v1.0.0
+./script/package.sh --preset win_mingw_debug
+# 默认版本取 CMakeLists.txt 的 THIRD_LIB_VERSION（当前 1.0.0）：
 # -> out/pkg/third_lib-win_mingw_debug-v1.0.0.zip
 # -> out/pkg/third_lib-win_mingw_debug-v1.0.0.zip.sha256
-# 不带 --tag 时用当天日期：third_lib-win_mingw_debug-20261128.zip
+
+./script/package.sh --preset win_mingw_debug --tag v1.0.0-rc1   # 显式覆盖
 ```
 
 Linux / macOS 生成 `.tar.gz`。压缩包内容 = `release/<preset>/` 全部文件 + 本文（`USAGE.md`），
@@ -350,9 +352,13 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
 发布：
 
 ```bash
+# 先改 CMakeLists.txt 的 THIRD_LIB_VERSION，更新 CHANGELOG.md，再打同名 tag
 git tag v1.0.0
 git push origin v1.0.0     # 完成后 Release 附件是 6 个包 + 各自 .sha256
 ```
+
+CI 会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.0.0` ↔ `1.0.0`），不一致直接失败；
+包名与 tag 完全一致：`third_lib-<preset>-v1.0.0.zip`。
 
 **推 tag 会回写 `release/`**：`publish` job 下载 6 个 job 的安装树 artifact，
 `rsync -a --delete` 到 master 的 `release/<preset>/`，提交 `ci: refresh release artifacts for <tag> [skip ci]`

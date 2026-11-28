@@ -33,6 +33,9 @@ endfunction()
 
 message(STATUS "===== ThirdParty configure =====")
 
+# 工程版本
+third_lib_summary_print(THIRD_LIB_VERSION     "${THIRD_LIB_VERSION}")
+
 # 构建配置
 third_lib_summary_print(CMAKE_PRESET          "${CMAKE_PRESET}")
 third_lib_summary_print(CMAKE_BUILD_TYPE      "${CMAKE_BUILD_TYPE}")
