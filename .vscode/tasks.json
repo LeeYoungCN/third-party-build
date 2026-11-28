@@ -28,7 +28,7 @@
             "args": [
                 "--build"
             ],
-            "detail": "构建全部 ExternalProject（cjson/googletest/utils）",
+            "detail": "构建全部 ExternalProject（cjson/googletest）",
             "problemMatcher": [
                 "$gcc"
             ]

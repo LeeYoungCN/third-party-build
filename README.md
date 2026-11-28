@@ -1,7 +1,7 @@
 # third_lib
 
 为 [`origin`](file:///E:/code/origin) 项目构建、刷新第三方库的 CMake 工程：
-用 `ExternalProject` 克隆/编译 `cjson`、`googletest`、`utils`，安装到 `release/<preset>`；
+用 `ExternalProject` 克隆/编译 `cjson`、`googletest`，安装到 `release/<preset>`；
 把该目录整体拷到 origin 的 `third_party/<preset>` 即可被 origin 使用。
 
 ## 快速开始
@@ -27,7 +27,7 @@
 ./script/cmake_tools.sh --preset msvc_x64_debug --clean=install
 ```
 
-产物：`release/<preset>/{cjson,googletest,utils}/{include,lib,bin}` + `release/<preset>/cmake/*.cmake`。
+产物：`release/<preset>/{cjson,googletest}/{include,lib,bin}` + `release/<preset>/cmake/*.cmake`。
 `./script/cmake_tools.sh --list` 可以回看某次配置生成的全部参数。
 
 本工程自身没有编译目标，所有编译都发生在 `ExternalProject` 子构建里，
@@ -44,7 +44,7 @@
 | `cmake/configure/build_config.conf.in` | 上面生成文件的模板；被 `script/cmake_tools.sh` source 回填参数 |
 | `cmake/toolchains/*.cmake` | 各平台工具链（与 origin `cmake/toolchains/` 一致） |
 | `cmake/external_project/*.cmake` | 每个三方仓一个文件：源码目录判断、URL/tag、`CMAKE_ARGS` |
-| `cmake/config/*.cmake` | 安装到 `release/<preset>/cmake/` 的消费端配置：`third_lib.cmake`（一键接入）+ 三个 `<name>.cmake` 兼容片段 |
+| `cmake/config/*.cmake` | 安装到 `release/<preset>/cmake/` 的消费端配置：`third_lib.cmake`（一键接入）+ `cjson.cmake` 兼容片段（googletest 直接用自带的 `GTestConfig.cmake`） |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` |
 | `script/load_msvc_env.sh` | 用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH` |
@@ -82,7 +82,7 @@
 ./script/package.sh --preset=linux_gnu_release   # 不带 --tag 时用当天日期
 ```
 
-压缩包内是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`utils/`、`cmake/`）
+压缩包内是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`cmake/`）
 外加一份 `USAGE.md`（即 `docs/usage.md` 使用说明），解压到消费方的 `third_party/<preset>` 即可：
 
 ```bash
@@ -121,7 +121,8 @@ git push origin v1.0.0     # 触发 workflow，完成后 Release 附件里是 12
 | --- | --- | --- |
 | cJSON | https://github.com/DaveGamble/cJSON.git | `v1.7.15` |
 | googletest | https://github.com/google/googletest.git | `v1.18.0`（仅 gtest，`BUILD_GMOCK=OFF`） |
-| utils | https://github.com/LeeYoungCN/utils.git | `master`（透传 `-DCMAKE_PRESET`） |
+
+> `utils` 与 `mockcpp` 已移除：origin 不再使用它们（origin 只从 `third_party/<preset>/googletest` 取 gtest）。
 
 `code/<repo>/CMakeLists.txt` 存在时直接使用该本地源码目录，不存在时才 `git clone`
 （便于离线/内网改源码调试）。
@@ -138,9 +139,9 @@ set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")
 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")
 
 third_lib_add_packages()                 # 自动加载该目录下存在的全部包
-# 或按需加载：third_lib_add_package(cjson) / (utils) / (googletest)
+# 或按需加载：third_lib_add_package(cjson) / (googletest)
 
-target_link_libraries(${PROJECT_NAME} PRIVATE third_lib::cjson third_lib::utils_static)
+target_link_libraries(${PROJECT_NAME} PRIVATE third_lib::cjson)
 target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_main)
 ```
 
@@ -149,9 +150,6 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 | target | 来源 | 说明 |
 | --- | --- | --- |
 | `third_lib::cjson` | `cjson/lib` + `cjson/bin` | Windows 下按 `SHARED IMPORTED` 设置 `IMPORTED_IMPLIB` + `IMPORTED_LOCATION`（.dll） |
-| `third_lib::utils_static` | `utils/lib` | |
-| `third_lib::utils_shared` | `utils/lib` + `utils/bin` | 带 dll 时同样是 `SHARED IMPORTED` |
-| `third_lib::utils` | 上面两者之一 | ALIAS，优先 `utils_shared` |
 | `GTest::gtest` / `GTest::gtest_main` | `googletest` | 优先用 googletest 自带的 `GTestConfig.cmake`；没有则手工建 target 并保持同名，消费方写法不变 |
 | `third_lib::gtest` / `third_lib::gtest_main` | 同上 | `GTest::*` 的别名，方便统一前缀 |
 
@@ -169,7 +167,7 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 - 解压 GitHub Release 压缩包后，压缩包顶层就有 `cmake/third_lib.cmake`，
   直接 `-DTHIRD_LIB_ROOT=<解压目录>` 或 `set(THIRD_LIB_ROOT ...)` 即可零配置接入。
 - 还有 `THIRD_LIB_AUTOLOAD=ON`：include 时立即加载全部包（等价于省略 `third_lib_add_packages()`）。
-- 兼容旧变量：脚本仍会设置 `CJSON_*`、`GTEST_*`、`UTILS_*`，老的 `include(<name>.cmake)` 写法继续可用。
+- 兼容旧变量：脚本仍会设置 `CJSON_*`、`GTEST_*`，老的 `include(cjson.cmake)` 写法继续可用。
 
 ### origin 侧消费方式
 

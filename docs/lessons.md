@@ -451,3 +451,51 @@
 - `cmake/config/third_lib.cmake`（预设推断段落）、`script/refresh_config_file.sh`、
   `docs/usage.md` 第 4 节、`README.md`「消费方一键接入」。
 
+## 2026-11-28 删 utils / 删 googletest.cmake 片段：先看三方库自带的 CMake 包配置能不能重定位
+
+**现象**
+- 需求：删掉 `utils`，并质疑 `cjson.cmake` / `googletest.cmake` 这两个自研片段是否还必要
+  （既然两者都能 `find_package`）。
+- 实测 GTest 生效：`list(APPEND CMAKE_PREFIX_PATH <prefix>/googletest)` + `find_package(GTest CONFIG)`
+  → `GTest_FOUND=1`，`GTest::gtest LOCATION=E:/code/third_lib/release/msvc_x64_release/googletest/lib/gtest.lib`，
+  消费方构建/运行通过。
+- 实测 cJSON 失效：`find_package(cJSON CONFIG QUIET)` 直接报
+
+  ```
+  CMake Error at .../cjson/lib/cmake/cJSON/cjson.cmake:77 (message):
+    The imported target "cjson" references the file
+    "E:/Program/third_lib/release/msvc_x64_release/cjson/lib/cjson.lib"
+    but this file does not exist.
+  ```
+
+**根因**
+- GTest 的 `GTestTargets.cmake` 用 `get_filename_component(_IMPORT_PREFIX "${CMAKE_CURRENT_LIST_FILE}" PATH)`
+  三级回推前缀，是**可重定位**的导出；cJSON 1.7.15 的 `cjson.cmake` 把构建机绝对路径写死
+  （每个预设 7 处 `E:/Program/third_lib/...`），一旦目录被拷到别处（origin 的 `third_party/<preset>`）就断。
+- 判断标准不是"这个库有没有 `*Config.cmake`"，而是"它的导出是否用 `_IMPORT_PREFIX` 相对定位"。
+
+**修复/规避**
+- 删除 `cmake/config/googletest.cmake`，`cmake/external_project/googletest.cmake` 不再
+  `install(... RENAME googletest.cmake)`；消费方统一走 `find_package(GTest CONFIG)`（接入脚本已封装）。
+- 保留 `cmake/config/cjson.cmake`：它只设 `CJSON_PATH`/`CJSON_INC_PATH`/`CJSON_LIB_PATH`
+  并由 `third_lib.cmake` 用 `find_library` 建 imported target，天然可重定位。
+- 彻底删除 utils：`cmake/external_project/utils.cmake`、`cmake/config/utils.cmake`、
+  `THIRD_LIB_EXTERNAL_PROJECTS`、`third_lib::utils*` target、`UTILS_*` 变量、`release/*/utils`。
+  `script/refresh_config_file.sh` 的镜像语义会自动 `Remove stale` 各预设里的旧片段。
+
+**验证方式**
+- `refresh_config_file.sh` 后 `release/<preset>/cmake/` 只剩 `cjson.cmake` + `third_lib.cmake`，
+  `release/cmake/` 只有 `third_lib.cmake`。
+- 消费方工程（`third_lib::cjson` + `GTest::gtest`）在 `-DTHIRD_LIB_ROOT=E:/code/third_lib/release`、
+  `CMAKE_BUILD_TYPE=Release` 下配置/构建通过：`packages=cjson;googletest`，
+  `demo2.exe` 输出 `ok {"v":1}`（dll 拷到 exe 目录或加 `PATH`），`demo2_test.exe` 1 test PASSED。
+
+**适用范围**
+- 本仓所有预设的安装树与打包产物；任何"预编译库搬到别处再 `find_package`"的场景都适用。
+  若将来 cJSON 升级到可重定位导出，可以再删掉 `cjson.cmake` 片段。
+
+**关联**
+- `cmake/external_project/googletest.cmake`、`cmake/config/third_lib.cmake`、`CMakeLists.txt`、
+  `script/refresh_config_file.sh`、`docs/usage.md` 第 1/4 节、`README.md` 版本表。
+
+

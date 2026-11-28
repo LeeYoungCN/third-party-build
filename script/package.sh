@@ -2,7 +2,7 @@
 # 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
-# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/、utils/、cmake/）
+# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/、cmake/）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
 #   unzip third_lib-win_mingw_debug-v1.0.0.zip -d third_party/win_mingw_debug
@@ -172,7 +172,7 @@ function package_preset_dir() {
         print_log "[${doc_file}] not exist, package without usage doc." warning
     fi
 
-    # 归档内条目：临时目录下所有非隐藏文件（cjson/ googletest/ utils/ cmake/ USAGE.md）
+    # 归档内条目：临时目录下所有非隐藏文件（cjson/ googletest/ cmake/ USAGE.md）
     local entries=()
     local entry
     for entry in "${stage_dir}"/*; do

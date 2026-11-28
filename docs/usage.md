@@ -1,7 +1,7 @@
 # third_lib 使用说明
 
 third_lib 是给 [`origin`](https://github.com/LeeYoungCN/origin) 这类 C++ 工程准备**预编译第三方库**的仓库：
-用 `ExternalProject` 克隆/编译 `cjson`、`googletest`、`utils`，把结果安装到 `release/<preset>/`；
+用 `ExternalProject` 克隆/编译 `cjson`、`googletest`，把结果安装到 `release/<preset>/`；
 消费方（origin 或任何 CMake 工程）拿到这个目录即可直接链接，不需要自己下载或编译三方库。
 
 本文覆盖四件事：**构建/刷新** → **同步给消费方** → **消费方接入** → **打包发布**，
@@ -24,15 +24,10 @@ release/<preset>/
 ├── googletest/
 │   ├── include/gtest/...
 │   └── lib/gtest.lib, gtest_main.lib, lib/cmake/GTest/GTestConfig.cmake
-├── utils/
-│   ├── bin/utils_shared.dll
-│   ├── include/utils_getopt_long.h
-│   └── lib/utils_static.lib, utils_shared.lib
 └── cmake/
     ├── third_lib.cmake             # 消费方"一键接入"入口（见第 4 节）
-    ├── cjson.cmake                 # 兼容片段：CJSON_PATH / CJSON_INC_PATH / CJSON_LIB_PATH
-    ├── googletest.cmake            # 兼容片段：GTEST_PATH / GTEST_INC_PATH / GTEST_LIB_PATH
-    └── utils.cmake                 # 兼容片段：UTILS_PATH / UTILS_INC_PATH / UTILS_LIB_PATH
+    └── cjson.cmake                 # 兼容片段：CJSON_PATH / CJSON_INC_PATH / CJSON_LIB_PATH
+                                    # googletest 不装片段：用它自带的 lib/cmake/GTest/GTestConfig.cmake
 ```
 
 `release/<preset>/` 是**入库的交付产物**，`origin` 的 `third_party/<preset>` 就是它的拷贝；
@@ -103,10 +98,10 @@ else()
 endif()
 ```
 
-把仓库源码放到 `code/<repo>/`（`cjson`、`googletest`、`utils`）即可就地编译，例如：
+把仓库源码放到 `code/<repo>/`（`cjson`、`googletest`）即可就地编译，例如：
 
 ```bash
-git clone https://github.com/LeeYoungCN/utils.git code/utils
+git clone https://github.com/google/googletest.git code/googletest
 ./script/cmake_tools.sh --preset msvc_x64_debug --configure --build --install
 ```
 
@@ -120,7 +115,6 @@ git clone https://github.com/LeeYoungCN/utils.git code/utils
 | --- | --- | --- |
 | cJSON | `v1.7.15` | `cmake/external_project/cjson.cmake` |
 | googletest | `v1.18.0`（`BUILD_GMOCK=OFF`，只装 gtest） | `cmake/external_project/googletest.cmake` |
-| utils | `master`（透传 `-DCMAKE_PRESET`） | `cmake/external_project/utils.cmake` |
 
 改完重新 `--configure --build --install` 该预设，然后按第 3、5 节刷新/打包。
 
@@ -173,10 +167,10 @@ set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")
 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")
 
 third_lib_add_packages()          # 自动加载该目录下存在的全部包
-# 或者按需：third_lib_add_package(cjson) / (utils) / (googletest)
+# 或者按需：third_lib_add_package(cjson) / (googletest)
 
 add_executable(demo main.cpp)
-target_link_libraries(demo PRIVATE third_lib::cjson third_lib::utils_static)
+target_link_libraries(demo PRIVATE third_lib::cjson)
 
 add_executable(demo_test test.cpp)
 target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
@@ -192,9 +186,6 @@ target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 | target | 来源 | 说明 |
 | --- | --- | --- |
 | `third_lib::cjson` | `cjson/lib` + `cjson/bin` | Windows 下 `SHARED IMPORTED`：`IMPORTED_IMPLIB` 指向 `.lib`、`IMPORTED_LOCATION` 指向 `.dll` |
-| `third_lib::utils_static` | `utils/lib` | 静态库 |
-| `third_lib::utils_shared` | `utils/lib` + `utils/bin` | 动态库（带 dll 时同上） |
-| `third_lib::utils` | 上面两者之一 | ALIAS，优先 `utils_shared` |
 | `GTest::gtest` / `GTest::gtest_main` | `googletest` | 优先用 googletest 自带 `GTestConfig.cmake`（`find_package(GTest CONFIG)`）；缺失时手工建同名 target，消费方写法不变 |
 | `third_lib::gtest` / `third_lib::gtest_main` | 同上 | `GTest::*` 的别名，便于统一前缀 |
 
@@ -273,7 +264,7 @@ third_lib_add_package(googletest)
 
 ### 运行期依赖
 
-Windows 上 `cjson`、`utils_shared` 是 dll，`IMPORTED_LOCATION` 只解决链接；
+Windows 上 `cjson` 是 dll，`IMPORTED_LOCATION` 只解决链接；
 运行时需要 dll 在可执行文件目录或 `PATH` 里：
 
 ```cmake
