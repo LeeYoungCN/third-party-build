@@ -1,5 +1,5 @@
-libdir=D:/a/third_lib/third_lib/release/msvc_x64_release/cjson/lib
-includedir=D:/a/third_lib/third_lib/release/msvc_x64_release/cjson/include
+libdir=E:/code/third_lib/release/msvc_x64_release/cjson/lib
+includedir=E:/code/third_lib/release/msvc_x64_release/cjson/include
 
 Name: libcjson
 Version: 1.7.19

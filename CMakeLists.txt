@@ -10,7 +10,7 @@ cmake_minimum_required(VERSION 3.14)
 
 # 工程版本：发版时改这里。打 tag 时 CI 会校验 tag（v1.0.0）与它一致；
 # script/package.sh 的默认包名版本也取自这里。
-set(THIRD_LIB_VERSION "1.0.0")
+set(THIRD_LIB_VERSION "1.1.0")
 
 project(ThirdParty VERSION ${THIRD_LIB_VERSION} LANGUAGES C CXX)
 
@@ -43,7 +43,6 @@ set(EXTERNAL_STAMP_DIR         ${PROJECT_SOURCE_DIR}/stamp/${CMAKE_PRESET})
 set(EXTERNAL_CACHE_DIR         ${PROJECT_SOURCE_DIR}/out)
 set(EXTERNAL_PREFIX_DIR        ${EXTERNAL_CACHE_DIR}/external_prefix/${CMAKE_PRESET})
 set(EXTERNAL_BUILD_DIR         ${EXTERNAL_CACHE_DIR}/external_build/${CMAKE_PRESET})
-set(EXTERNAL_CONFIG_SOURCE_DIR ${PROJECT_SOURCE_DIR}/cmake/config)
 
 if (THIRD_LIB_TOP_LEVEL)
     # 交付路径固定为 release/<preset>（CMakePresets.json 的 installDir 也指向这里）：
@@ -59,14 +58,6 @@ if (THIRD_LIB_TOP_LEVEL)
 endif()
 
 set(EXTERNAL_INSTALL_DIR        ${CMAKE_INSTALL_PREFIX})
-set(EXTERNAL_CONFIG_INSTALL_DIR ${EXTERNAL_INSTALL_DIR}/cmake)
-
-if (THIRD_LIB_TOP_LEVEL)
-    # 消费端一键接入脚本：和 <name>.cmake 片段一起安装到 <prefix>/cmake/，
-    # 随 release/<preset> 入库、随压缩包发布（消费方 include 后不再自己拼路径）。
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/cmake/config/third_lib.cmake
-            DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR})
-endif()
 
 if (THIRD_LIB_TOP_LEVEL)
     # 生成 <build>/third_lib_build.conf 并打印 configure 摘要（版本、路径、编译器、flags）。

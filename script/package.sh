@@ -2,14 +2,15 @@
 # 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
-# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/、cmake/）
+# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/）
+#              + release/cmake/third_lib.cmake（接入脚本，仓库里只有一份）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
-#   unzip third_lib-win_mingw_debug-v1.0.0.zip -d third_party/win_mingw_debug
+#   unzip third_lib-win_mingw_debug-v1.1.0.zip -d third_party/win_mingw_debug
 #
 # 用法：
 #   ./package.sh --preset <preset> [--tag <tag>]
-#   ./package.sh --preset win_mingw_debug --tag v1.0.0
+#   ./package.sh --preset win_mingw_debug --tag v1.1.0
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -55,7 +56,7 @@ function print_help() {
     echo "    out/pkg/third_lib-<preset>-<tag>.tar.gz   (Linux / macOS)"
     echo "    out/pkg/third_lib-<preset>-<tag>.<ext>.sha256"
     echo ""
-    echo "Archive content: release/<preset>/* + USAGE.md (docs/usage.md)"
+    echo "Archive content: release/<preset>/* + cmake/third_lib.cmake + USAGE.md (docs/usage.md)"
 }
 
 function init_package_preset() {
@@ -155,8 +156,8 @@ function package_preset_dir() {
         print_log "[${preset_dir}] not exist. Run: cmake_tools.sh --preset ${package_preset} --configure --build --install" error
         exit 1
     fi
-    if [ ! -d "${preset_dir}/cmake" ]; then
-        print_log "[${preset_dir}/cmake] not exist, package content is incomplete." error
+    if [ ! -d "${preset_dir}/cjson" ] && [ ! -d "${preset_dir}/googletest" ]; then
+        print_log "[${preset_dir}] has no package dir (cjson/googletest), package content is incomplete." error
         exit 1
     fi
 
@@ -172,6 +173,19 @@ function package_preset_dir() {
         print_log "Copy [${preset_dir}] to [${stage_dir}] failed." error
         rm -rf "${stage_dir}"
         exit 1
+    fi
+
+    # 接入脚本：仓库里只维护一份（release/cmake/third_lib.cmake），打包时注入，
+    # 让解压后的目录仍然可以直接 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")。
+    local access_script="${INSTALL_ROOT_DIR}/cmake/third_lib.cmake"
+    if [ -f "${access_script}" ]; then
+        if ! mkdir -p "${stage_dir}/cmake" || ! cp "${access_script}" "${stage_dir}/cmake/third_lib.cmake"; then
+            print_log "Copy [${access_script}] to [${stage_dir}/cmake] failed." error
+            rm -rf "${stage_dir}"
+            exit 1
+        fi
+    else
+        print_log "[${access_script}] not exist. Run: ./script/refresh_config_file.sh" warning
     fi
 
     local doc_file="${ROOT_DIR}/docs/usage.md"

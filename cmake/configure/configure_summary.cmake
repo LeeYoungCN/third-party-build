@@ -53,7 +53,6 @@ third_lib_summary_print(CMAKE_BINARY_DIR      "${CMAKE_BINARY_DIR}")
 third_lib_summary_print(CMAKE_INSTALL_PREFIX  "${CMAKE_INSTALL_PREFIX}")
 third_lib_summary_print(EXTERNAL_CODE_DIR     "${EXTERNAL_CODE_DIR}")
 third_lib_summary_print(EXTERNAL_BUILD_DIR    "${EXTERNAL_BUILD_DIR}")
-third_lib_summary_print(EXTERNAL_CONFIG_INSTALL_DIR "${EXTERNAL_CONFIG_INSTALL_DIR}")
 
 # 平台
 third_lib_summary_print(CMAKE_SYSTEM_NAME     "${CMAKE_SYSTEM_NAME}")

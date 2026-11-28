@@ -204,6 +204,16 @@ jobs:
             exit 1
           fi
 
+          # cJSON 的导出文件必须是可重定位的：写死绝对 _IMPORT_PREFIX 时，把安装树挪到
+          # third_party/ 后 find_package(cJSON CONFIG) 会直接失败（见 cjson_relocatable.cmake）。
+          cjson_export="release/${preset}/cjson/lib/cmake/cJSON/cjson.cmake"
+          if grep -q 'set(_IMPORT_PREFIX "' "${cjson_export}"; then
+            echo "::error::${preset}: ${cjson_export} pins an absolute _IMPORT_PREFIX"
+            grep -n 'set(_IMPORT_PREFIX' "${cjson_export}"
+            exit 1
+          fi
+          echo "  cjson export: relocatable"
+
       - name: Package install tree
         id: package
         shell: bash

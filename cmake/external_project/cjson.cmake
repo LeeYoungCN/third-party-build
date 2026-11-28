@@ -10,13 +10,6 @@ set(CJSON_STAMP_DIR     ${EXTERNAL_STAMP_DIR}/${CJSON_NAME})
 set(CJSON_GIT_URL "https://github.com/DaveGamble/cJSON.git")
 set(CJSON_GIT_TAG "v1.7.19")
 
-set(CJSON_CONFIG_FILE ${EXTERNAL_CONFIG_SOURCE_DIR}/${CJSON_NAME}.cmake)
-set(CJSON_INSTALL_FILE ${CJSON_NAME}.cmake)
-
-install(FILES ${CJSON_CONFIG_FILE}
-        DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR}
-        RENAME ${CJSON_INSTALL_FILE})
-
 # 本地源码目录（code/<repo>）里有 CMakeLists.txt 时直接用它；否则 git clone。
 # 注意：ExternalProject 要求必须给出下载方式，本地分支必须写 DOWNLOAD_COMMAND ""
 # （configure 阶段可能留下空目录，所以判据用 CMakeLists.txt 而不是目录本身）。
@@ -66,3 +59,15 @@ else()
         UPDATE_COMMAND ""
     )
 endif()
+
+# cJSON 上游把 install(EXPORT ...) 的 DESTINATION 写成绝对路径（CMAKE_INSTALL_FULL_LIBDIR/
+# FULL_INCLUDEDIR），导出的 CMake 包配置会把构建机路径写死，换目录后 find_package(cJSON CONFIG)
+# 直接失败。install 之后改写一次，让它变成按自身位置推导（幂等，详见 cjson_relocatable.cmake）。
+ExternalProject_Add_Step(${CJSON_NAME} cjson_relocatable_config
+    DEPENDEES install
+    COMMENT "Patching cJSON CMake package config to be relocatable"
+    COMMAND ${CMAKE_COMMAND}
+            -DCJSON_INSTALL_DIR=${CJSON_INSTALL_DIR}
+            -P ${CMAKE_CURRENT_LIST_DIR}/cjson_relocatable.cmake
+    VERBATIM
+)

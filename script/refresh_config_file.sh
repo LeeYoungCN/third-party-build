@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# 把 cmake/config/*.cmake 同步到已生成的 release/<preset>/cmake/ 里。
+# 把 cmake/config/*.cmake 同步到交付目录，供消费方 include。
 #
-# 语义：以 cmake/config 为准做"镜像"——
-#   - cmake/config 里有的文件 -> 覆盖/新建到每个 release/<preset>/cmake/；
-#   - release/<preset>/cmake/ 里多余的 *.cmake（例如已删除的 mockcpp.cmake）-> 删除。
-# 这样第三方库没重新构建时，也能把消费端配置（含 third_lib.cmake 一键接入脚本）刷新到位。
+# 只维护"一份"接入脚本：release/cmake/third_lib.cmake。
+#   - 消费方 set(THIRD_LIB_ROOT <third_party>) 后 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")，
+#     由脚本按消费方编译器 + 构建类型挑 <third_party>/<preset>；
+#   - release/<preset>/cmake/ 不再生成（每预设的包配置由各库自带，不再是 third_lib 的职责）；
+#     压缩包里那份由 script/package.sh 打包时注入，保证解压后自足。
+# 第三方库没重新构建时，也能把接入脚本刷新到位。
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -28,61 +30,61 @@ function refresh_config_file() {
         return 1
     fi
 
-    local config_file
-    local config_file_name
-    local config_file_list=()
+    if [ ! -d "${INSTALL_ROOT_DIR}" ]; then
+        print_log "Install root dir [${INSTALL_ROOT_DIR}] not exist." error
+        return 1
+    fi
 
+    local multi_preset_dir="${INSTALL_ROOT_DIR}/cmake"
+    mkdir -p "${multi_preset_dir}" || {
+        print_log "Create [${multi_preset_dir}] failed." error
+        return 1
+    }
+
+    # 镜像：cmake/config 里有的 *.cmake 覆盖/新建，多余的删除
+    local config_file
+    local config_file_list=()
     for config_file in "${CONFIG_FILE_DIR}"/*.cmake; do
         [ -e "${config_file}" ] || continue
         config_file_list+=("$(basename "${config_file}")")
     done
 
-    local dir
-    while IFS= read -r -d '' dir; do
-        local updated=0
-
-        for config_file_name in "${config_file_list[@]}"; do
-            if ! cp "${CONFIG_FILE_DIR}/${config_file_name}" "${dir}/${config_file_name}"; then
-                print_log "Copy [${config_file_name}] to [${dir}] failed." error
-                return 1
-            fi
-            updated=$((updated + 1))
-        done
-
-        # 删除 cmake/config 里已经不存在的片段（例如被裁掉的 mockcpp.cmake）
-        local installed
-        for installed in "${dir}"/*.cmake; do
-            [ -e "${installed}" ] || continue
-            local installed_name
-            installed_name="$(basename "${installed}")"
-            local keep=1
-            for config_file_name in "${config_file_list[@]}"; do
-                if [ "${config_file_name}" == "${installed_name}" ]; then
-                    keep=0
-                    break
-                fi
-            done
-            if [ ${keep} -ne 0 ]; then
-                rm -f "${installed}"
-                print_log "Remove stale [${installed}]" warning
-            fi
-        done
-
-        print_log "Refresh [${dir}] success, ${updated} file(s)." info
-    done < <(find "${INSTALL_ROOT_DIR}" -mindepth 2 -maxdepth 2 -type d -name 'cmake' -print0)
-
-    # 多预设入口：release/cmake/third_lib.cmake，让消费方 set(THIRD_LIB_ROOT <third_party>)
-    # 后直接 include，由脚本按消费方编译器自动挑预设（不需要 CMAKE_PRESET）。
-    local multi_preset_dir="${INSTALL_ROOT_DIR}/cmake"
-    if [ -d "${INSTALL_ROOT_DIR}" ] && [ -f "${CONFIG_FILE_DIR}/third_lib.cmake" ]; then
-        mkdir -p "${multi_preset_dir}"
-        if ! cp "${CONFIG_FILE_DIR}/third_lib.cmake" "${multi_preset_dir}/third_lib.cmake"; then
-            print_log "Copy [third_lib.cmake] to [${multi_preset_dir}] failed." error
+    local updated=0
+    local config_file_name
+    for config_file_name in "${config_file_list[@]}"; do
+        if ! cp "${CONFIG_FILE_DIR}/${config_file_name}" "${multi_preset_dir}/${config_file_name}"; then
+            print_log "Copy [${config_file_name}] to [${multi_preset_dir}] failed." error
             return 1
         fi
-        print_log "Refresh [${multi_preset_dir}] success, 1 file(s)." info
-    fi
+        updated=$((updated + 1))
+    done
 
+    local installed
+    for installed in "${multi_preset_dir}"/*.cmake; do
+        [ -e "${installed}" ] || continue
+        local installed_name
+        installed_name="$(basename "${installed}")"
+        local keep=1
+        for config_file_name in "${config_file_list[@]}"; do
+            if [ "${config_file_name}" == "${installed_name}" ]; then
+                keep=0
+                break
+            fi
+        done
+        if [ ${keep} -ne 0 ]; then
+            rm -f "${installed}"
+            print_log "Remove stale [${installed}]" warning
+        fi
+    done
+
+    print_log "Refresh [${multi_preset_dir}] success, ${updated} file(s)." info
+
+    # 旧的"每预设一份接入脚本"：删掉，避免两份逻辑并存（预设目录只该有各库自带的包配置）
+    local preset_dir
+    while IFS= read -r -d '' preset_dir; do
+        rm -rf "${preset_dir}"
+        print_log "Remove per-preset cmake dir [${preset_dir}]" warning
+    done < <(find "${INSTALL_ROOT_DIR}" -mindepth 2 -maxdepth 2 -type d -name 'cmake' -print0)
 }
 
 refresh_config_file

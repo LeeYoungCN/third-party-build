@@ -3,6 +3,35 @@
 版本号写在 `CMakeLists.txt` 的 `set(THIRD_LIB_VERSION "x.y.z")`，发版时打同名 tag（`vx.y.z`）；
 CI 会校验 tag 与版本号一致。
 
+## [1.1.0] - 2026-11-28
+
+`third_lib.cmake` 收敛为**纯路由**：只挑预设、只把各包的 CMake 包配置目录加进
+`CMAKE_PREFIX_PATH`；消费方一律用标准 `find_package`，不再有自研 imported target。
+
+### 变更
+
+- `cmake/config/third_lib.cmake`：删除 `third_lib_add_package()` / `third_lib_add_packages()` /
+  `THIRD_LIB_AUTOLOAD`，删除 `third_lib::cjson`、`third_lib::gtest(_main)` 与 `CJSON_*`/`GTEST_*`
+  兼容变量；保留预设路由（含 MSVC ABI 护栏）与 `third_lib: <path>` 一行日志，新增把
+  `<preset>/googletest`、`<preset>/cjson` 追加进 `CMAKE_PREFIX_PATH`。
+- 消费方改用 `find_package(cJSON CONFIG)` → `cjson`、`find_package(GTest CONFIG)` →
+  `GTest::gtest` / `GTest::gtest_main`（两个库自带包配置）。
+- 删除 `cmake/config/cjson.cmake` 兼容片段；消费端接入脚本只保留一份
+  `release/cmake/third_lib.cmake`，`release/<preset>/cmake/` 整个不再生成（打包时由
+  `script/package.sh` 注入到压缩包顶层），`script/refresh_config_file.sh` 只维护这一份并清理旧副本。
+
+### 新增
+
+- `cmake/external_project/cjson_relocatable.cmake`：cJSON 的 `install()` 之后改写
+  `cjson.cmake` / `cjson-release.cmake` / `cJSONConfig.cmake`，把上游写死的绝对
+  `_IMPORT_PREFIX` 换成按文件自身位置推导，安装树可整体搬到 `third_party/` 下正常
+  `find_package(cJSON CONFIG)`（幂等，重复安装安全）。
+- CI 的依赖版本闸增加可重定位检查：导出文件里出现 `set(_IMPORT_PREFIX "` 直接失败。
+
+### 移除
+
+- `third_lib::*` target 与 `CJSON_*` / `GTEST_*` 兼容变量（升级时按上面改 `find_package`）。
+
 ## [1.0.0] - 2026-11-28
 
 首个正式版本：把「构建三方仓 → 打包 → 发布 → 消费方接入」整条链路固定下来。

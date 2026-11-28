@@ -1,5 +1,102 @@
 # 经验记录
 
+## 2026-11-28 third_lib.cmake 只做路由，三方库一律走自带 find_package
+
+**现象**
+- 旧的 `cmake/config/third_lib.cmake` 会给 cJSON / googletest 手工造 imported target
+  （`third_lib::cjson`、`third_lib::gtest`），还用 `find_library` 自己拼 include/lib 路径，
+  于是同一份“路径解析逻辑”要在脚本里和维护者脑子里各维护一遍；cJSON 又另有一份
+  `cjson.cmake` 兼容片段做同目录转发，`release/<preset>/cmake/` 里因此要放两个文件。
+- 而两个三方库本身都带 CMake 包配置：googletest 的 `GTestConfig.cmake` 可重定位，
+  cJSON 有 `cJSONConfig.cmake`（但前缀写死，见下一条）。手造 target 属于重复实现。
+
+**根因**
+- 最初的接入脚本是为了绕过 `${CMAKE_THIRD_PARTY_PATH}/${CMAKE_PRESET}` 这种“路径要消费方自己拼”
+  的老写法，顺带把 target 也包了；预设路由（按编译器 + 构建类型挑 `<root>/<preset>`）才是真正
+  消费方缺的那块。路由一旦独立，target 层就没有存在价值。
+- 多份 `third_lib.cmake` 的来源不是手抄，而是 `install(FILES ...)` 的产物：每个预设
+  `installDir=release/<preset>`，所以装出来各有一份；这也解释了为什么它们内容完全相同。
+
+**修复/规避**
+- `third_lib.cmake` 只做两件事：挑预设目录、把 `<preset>/googletest`、`<preset>/cjson`
+  `list(APPEND CMAKE_PREFIX_PATH ...)`。之后消费方写标准写法：
+  `find_package(cJSON CONFIG)` → target `cjson`；`find_package(GTest CONFIG)` → `GTest::gtest(_main)`。
+- 删掉 `third_lib_add_package()` / `third_lib_add_packages()` / `THIRD_LIB_AUTOLOAD` /
+  `third_lib::*` target / `CJSON_*`、`GTEST_*` 兼容变量，以及 `cmake/config/cjson.cmake` 片段；
+  预设目录的 `cmake/` 里曾有 `cjson.cmake` + `third_lib.cmake` 两个文件。
+- 后续（同一决策的延伸）：路由脚本与预设无关，**不再按预设复制**。仓库只维护一份
+  `release/cmake/third_lib.cmake`，`release/<preset>/cmake/` 整个删除；压缩包由
+  `script/package.sh` 打包时把这份注入到顶层 `cmake/`，解压后依旧自足。
+  代价：直接 vendored 单个预设目录时没有 `cmake/third_lib.cmake`，要么把它拷进去，
+  要么自己 `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson")`。
+- 选预设的规则与 MSVC ABI 护栏保持原样（`_debug/_release` 只在 MSVC ABI 族强制、其余族允许退让）。
+
+**验证**
+- 消费方只写 `set(THIRD_LIB_ROOT ...)` + 两个 `find_package`，Debug 与 Release 两套预设都能
+  configure/构建/运行（`ok cjson {"v":1}`、gtest 用例 PASSED）。
+- `release/cmake/` 只有一份 `third_lib.cmake`（11KB），13 个 `release/<preset>/cmake/` 已删除；
+  `script/refresh_config_file.sh` 会 `Remove per-preset cmake dir`；
+  `script/package.sh` 打的包里顶层有 `cmake/third_lib.cmake` + `USAGE.md`。
+
+**适用范围**
+- 所有通过 `install(FILES ...)` 分发接入脚本、且依赖 `<root>/<preset>` 布局的场景。
+- 不适用于需要“库文件不在标准 `lib/`、包配置缺失”的三方库：那种仍然只能手写路径。
+
+**关联**
+- 变更：`cmake/config/third_lib.cmake`（纯路由）、删除 `cmake/config/cjson.cmake`、
+  `README.md` / `docs/usage.md` / `CHANGELOG.md`（1.1.0）、origin `src/CMakeLists.txt`
+  （改回 `find_package(GTest CONFIG QUIET)`）
+- 相关经验：“cJSON 的 CMake 导出不可重定位”、“消费方不该被要求提供 CMAKE_PRESET”
+
+## 2026-11-28 cJSON 的 CMake 导出不可重定位：安装后改写，升级版本无用
+
+**现象**
+- 把 `release/<preset>/cjson` 装到 `origin/third_party/<preset>/` 后，消费方
+  `find_package(cJSON CONFIG)` 直接失败：
+  `The imported target "cjson" references the file "D:/a/third_lib/release/msvc_x64_release/cjson/lib/cjson.lib" but this file does not exist.`
+- `release/<preset>/cjson/lib/cmake/cJSON/cjson.cmake:50` 是
+  `set(_IMPORT_PREFIX "D:/a/third_lib/.../cjson")`，`INTERFACE_INCLUDE_DIRECTORIES`、
+  `IMPORTED_IMPLIB_*`、`IMPORTED_LOCATION_*`、`CJSON_INCLUDE_DIRS` 全是绝对路径。
+
+**根因**
+- cJSON 上游 `CMakeLists.txt` 用绝对路径做安装 DESTINATION：
+  `install(EXPORT "${CJSON_LIB}" DESTINATION "${CMAKE_INSTALL_FULL_LIBDIR}/cmake/cJSON")`，
+  并在 `install(TARGETS ... INCLUDES DESTINATION "${CMAKE_INSTALL_FULL_INCLUDEDIR}")`。
+  CMake 只有在 DESTINATION 是相对路径时才按“文件自身位置”推前缀；绝对 DESTINATION 会把
+  构建机路径原样写进导出文件。
+- 升级版本没用：v1.7.15 与 v1.7.19 的这段 CMakeLists 完全一样（实测两版都写死）。
+  googletest 则用相对 DESTINATION，`_IMPORT_PREFIX` 由 `get_filename_component` 推导，天然可重定位。
+
+**修复/规避**
+- 新增 `cmake/external_project/cjson_relocatable.cmake`（`cmake -P` 脚本），由
+  `ExternalProject_Add_Step(... DEPENDEES install ...)` 在 cJSON 装完后调用：
+  把 `set(_IMPORT_PREFIX "<绝对路径>")` 换成 4 级 `get_filename_component`，
+  再把残留的 `"<旧前缀>/...` 换成 `"${_IMPORT_PREFIX}/...`。
+- 脚本要处理“安装树已被搬到别处”的情况：旧前缀不一定等于当前 `CJSON_INSTALL_DIR`，
+  所以先扫描同目录 `*.cmake` 找出文件里记录的旧前缀，再按它替换。
+- 替换串里的 `${_IMPORT_PREFIX}` 必须写成 `\${_IMPORT_PREFIX}`，否则会被 `-P` 脚本先展开成空，
+  生成 `IMPORTED_IMPLIB_RELEASE "/lib/cjson.lib"` 这种废文件。
+- CI 的依赖版本闸增加检查：`release/<preset>/cjson/lib/cmake/cJSON/cjson.cmake` 里出现
+  `set(_IMPORT_PREFIX "` 即判失败。
+
+**验证**
+- 对 13 个预设就地跑改写脚本：全部 `0 file(s) patched`（第二次起幂等）、
+  `pinned=0`、`get_filename_component(_IMPORT_PREFIX` 出现 4 次。
+- 消费方把包目录挪到 `out/reloc_test/` 后 `find_package(cJSON CONFIG REQUIRED)` 成功，
+  可执行文件输出 `ok cjson v=1`；Debug 预设同样通过。
+- 未跑真实 CI（本地改的是已安装产物，下次 tag 会由 CI 重新构建并复查）。
+
+**适用范围**
+- cJSON v1.7.15 / v1.7.19（上游未改用相对 DESTINATION 前都适用）；Windows MSVC/MinGW 与
+  Linux/macOS 的导出文件结构相同，都走同一脚本。
+- 不适用于已经可重定位的包（googletest），脚本按“有无绝对前缀”判断，不会误改。
+
+**关联**
+- 新增 `cmake/external_project/cjson_relocatable.cmake`；改 `cmake/external_project/cjson.cmake`
+  （去 `install(FILES ... cjson.cmake)`，加 `ExternalProject_Add_Step`）；
+  `.github/workflows/build-release.yml`（可重定位检查）
+- 相关经验：“删除自研 cjson.cmake / googletest.cmake 片段前先看库自带包配置”
+
 ## 2026-11-28 CI 里 vcvars 的 arch 必须跟着 preset 走：x86 预设不能用 x64 环境
 
 **现象**
