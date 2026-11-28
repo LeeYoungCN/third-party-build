@@ -1,5 +1,33 @@
 # 经验记录
 
+## 2026-11-28 macOS 的 BSD getopt 不认 `--long`：CI 里 `--preset` 被吞掉
+
+**现象**
+- tag 触发的 GitHub Actions（macOS job）在 `./script/package.sh --preset "darwin_clang_release" --tag "v1.0.0-..."` 处失败：
+  `--preset is required. List all presets: --preset=list`，exit 1；同一个命令在 Windows（Git Bash）和 Linux runner 上正常。
+- 更早一次同一处报 `bad interpreter: /usr/bin/bash`（那是 shebang 问题，见提交 `6c86141`），修完之后才暴露成参数解析问题。
+
+**根因**
+- `package.sh` 原来用 GNU getopt：`getopt -o s:t: --long preset:,tag:,help -n "$0" -- "$@"`。
+- macOS 自带的是 BSD getopt：没有 `--long`，`--` 也不做 GNU 式重排。`--long` 及其后的 `preset:,tag:,help` 被当成位置参数，
+  `--preset <值>` 没有进入 `arg_preset`，脚本于是判定“缺少 --preset”。
+
+**修复/规避**
+- 把 `main()` 里的 getopt + `eval set --` 换成手写循环 `parse_args()`：支持
+  `-s <v>` / `--preset <v>` / `--preset=<v>` / `-t <v>` / `--tag <v>` / `--tag=<v>` / `-h` / `--help`，
+  缺值报 `--preset needs a value.`，未知参数报 `Invalid param [..].`。
+- 定位手法：`bash -x script/package.sh ...` 看 `arg_preset` 是否为空；或直接 `getopt --long a:,b: -- --a 1` 在目标平台试一下。
+- 同类隐患：`script/cmake_tools.sh` 仍用 GNU getopt（还带可选参数 `::`），BSD getopt 完全不支持；当前只保证在 Linux/Windows(Git Bash) 用。
+
+**验证方式**
+- Windows/Git Bash 实测：`--help`、`-h`、`--preset=list`、`-s`（缺值 exit 1）、`--bogus`（exit 1）、
+  `--preset X --tag Y`、`--preset=X --tag=Y`、`-s X -t Y`、不带 `--tag`（默认 `v1.0.0`）全部符合预期；
+  `bash -n script/package.sh` 通过。macOS 侧由 CI 的 `darwin_clang_release` job 复验。
+
+**适用范围**
+- 所有在 macOS（或 BSD 用户态）上执行的 `script/package.sh`；Windows/Linux 行为不变。
+- 不覆盖 `cmake_tools.sh`：它仍是 GNU getopt 专用，macOS 本地构建需先装 GNU getopt 或改用 `cmake --preset`。
+
 ## 2026-11-28 顶层漏 include `configure_summary.cmake`：configure 成功但没有 `third_lib_build.conf`
 
 **现象**

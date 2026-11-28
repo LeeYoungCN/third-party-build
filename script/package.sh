@@ -224,42 +224,48 @@ function package_preset_dir() {
     print_log "[${package_preset}] Package success: ${package_file} ($(du -h "${package_file}" | awk '{print $1}'))" info
 }
 
-function main() {
-    if ! ARGS=$(
-        getopt -o s:t: \
-            --long preset:,tag:,help \
-            -n "$0" -- "$@"
-    ); then
-        print_log "getopt failed." error
-        exit 1
-    fi
-
-    eval set -- "$ARGS"
-
-    while true; do
+# 手写参数解析：不依赖 GNU getopt（macOS 自带 BSD getopt 不支持 --long）。
+function parse_args() {
+    while [ $# -gt 0 ]; do
         case "$1" in
         -s | --preset)
-            arg_preset="${2}"
+            if [ -z "$2" ]; then
+                print_log "--preset needs a value." error
+                exit 1
+            fi
+            arg_preset="$2"
             shift 2
+            ;;
+        --preset=*)
+            arg_preset="${1#*=}"
+            shift 1
             ;;
         -t | --tag)
-            arg_tag="${2}"
+            if [ -z "$2" ]; then
+                print_log "--tag needs a value." error
+                exit 1
+            fi
+            arg_tag="$2"
             shift 2
             ;;
-        --help)
+        --tag=*)
+            arg_tag="${1#*=}"
+            shift 1
+            ;;
+        -h | --help)
             print_help
             exit 0
             ;;
-        --)
-            shift 1
-            break
-            ;;
         *)
-            print_log "Invalid getopt param [${1}]." error
+            print_log "Invalid param [$1]." error
             exit 1
             ;;
         esac
     done
+}
+
+function main() {
+    parse_args "$@"
 
     readonly arg_preset
     readonly arg_tag
