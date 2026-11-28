@@ -8,8 +8,9 @@
 #      避免像旧版那样在冲突时无限刷 “将在 5 秒后重试”。
 #
 # 用法：
-#   ./script/git_oper.sh pull  [--remote <name>] [--branch <name>] [--no-retry]
+#   ./script/git_oper.sh pull  [<branch>] [--remote <name>] [--branch <name>] [--no-retry]
 #   ./script/git_oper.sh push  [<branch|tag>] [<remote>] [-f|--force] [--dry-run] [--no-retry]
+#   ./script/git_oper.sh fetch [--tags] [--remote <name>] [--no-retry]
 #   ./script/git_oper.sh list
 #
 # 例子：
@@ -17,7 +18,8 @@
 #   ./script/git_oper.sh push v1.0.0              # 推本地 tag v1.0.0
 #   ./script/git_oper.sh push v1.0.0 -f           # = git push -f origin v1.0.0（tag 改指后重推）
 #   ./script/git_oper.sh push v1.0.0 origin -f    # 同上，远端写成位置参数
-#   ./script/git_oper.sh push feature-x           # 推任意本地分支
+#   ./script/git_oper.sh fetch --tags             # 把远端 tag 同步到本地
+#   ./script/git_oper.sh pull master              # 拉远端 master 并 rebase
 #   ./script/git_oper.sh push master --dry-run    # 只打印将执行的命令
 #
 SCRIPT_DIR="$(
@@ -41,19 +43,22 @@ RETRY_DELAY="${GIT_OPER_RETRY_DELAY:-5}"
 function print_help() {
     cat <<'EOF'
 Usage:
-  script/git_oper.sh pull  [--remote <name>] [--branch <name>] [--no-retry]
+  script/git_oper.sh pull  [<branch>] [--remote <name>] [--branch <name>] [--no-retry]
   script/git_oper.sh push  [<branch|tag>] [<remote>] [-f|--force] [--dry-run] [--no-retry]
+  script/git_oper.sh fetch [--tags] [--remote <name>] [--no-retry]
   script/git_oper.sh list
 
 Commands:
-  pull    git pull --rebase（网络类错误自动重试）
+  pull    git pull --rebase（网络类错误自动重试）；只接受分支名，tag 用 fetch/push
   push    推送指定分支或 tag；不带 ref 时推当前分支
+  fetch   git fetch；加 --tags 会把远端 tag 同步到本地（--force 覆盖被改写的 tag）
   list    列出本地分支与 tag
 
 Options:
-  -r, --remote <name>  远端名，默认 origin（也可作为第二个位置参数给出）
+  -r, --remote <name>  远端名，默认 origin（push 也可作为第二个位置参数给出）
   --branch <name>  pull 的远端分支，默认当前分支的上游
   -f, --force      push 时加 --force（等价 git push -f origin <ref>；只用于 tag 改指等场景）
+  --tags           fetch 时同步 tag
   --dry-run        只打印将要执行的命令，不真正执行
   --no-retry       只执行一次，不自动重试
   -h, --help       显示本帮助
@@ -62,6 +67,7 @@ Examples:
   script/git_oper.sh push v1.0.0 -f          = git push -f origin v1.0.0
   script/git_oper.sh push v1.0.0 origin -f   = git push -f origin v1.0.0
   script/git_oper.sh push master             = git push origin master
+  script/git_oper.sh fetch --tags            = git fetch --tags --force origin
 
 Environment:
   GIT_OPER_RETRY_DELAY  重试间隔秒数，默认 5
@@ -86,8 +92,10 @@ function is_transient_error() {
 # 给需要人工处理的失败补一句下一步该干嘛
 function print_failure_hint() {
     local output="$1"
-    if printf '%s' "${output}" | grep -Eqi 'non-fast-forward|fetch first|\[rejected\]'; then
-        print_log "远端有新提交：先执行 ./script/git_oper.sh pull，确认后再推；确实要覆盖远端，加 --force。" error
+    if printf '%s' "${output}" | grep -Eqi 'already exists|tag already exists'; then
+        print_log "远端已有同名 tag：确认要覆盖就 ./script/git_oper.sh push <tag> -f；否则改 CMakeLists.txt 的版本号打新 tag。只想看远端 tag 现状用 ./script/git_oper.sh fetch --tags。" error
+    elif printf '%s' "${output}" | grep -Eqi 'non-fast-forward|fetch first|\[rejected\]'; then
+        print_log "远端有新提交：先执行 ./script/git_oper.sh pull，确认后再推；确实要覆盖远端，加 -f/--force。" error
     elif printf '%s' "${output}" | grep -Eqi 'unmerged|conflict|rebase in progress|rebase-merge|rebase-apply'; then
         print_log "当前处于冲突/rebase 中途：先按 git status 的提示解决，或 git rebase --abort 放弃，再重新推送。" error
     elif printf '%s' "${output}" | grep -Eqi 'authentication failed|permission denied|403|401|invalid username or password'; then
@@ -220,6 +228,43 @@ function git_pull() {
     done
 }
 
+# ---------- fetch ----------
+
+function git_fetch() {
+    local remote="$1"
+    local tags="$2"
+    local retry="$3"
+
+    local -a cmd=(git fetch)
+    if [ "${tags}" = "yes" ]; then
+        # --force 才能覆盖远端被改写的 tag（拉取不会改本地 tag，安全）
+        cmd+=(--tags --force)
+    fi
+    cmd+=("${remote}")
+
+    print_log "fetch: $(printf '%q ' "${cmd[@]}")" info
+    while true; do
+        local output
+        output="$("${cmd[@]}" 2>&1)"
+        local code=$?
+        [ -n "${output}" ] && printf '%s\n' "${output}"
+
+        if [ ${code} -eq 0 ]; then
+            print_log "fetch 成功" info
+            return 0
+        fi
+
+        print_log "fetch 失败，退出码: ${code}" error
+        print_failure_hint "${output}"
+
+        if [ "${retry}" != "yes" ] || ! is_transient_error "${output}"; then
+            return ${code}
+        fi
+        print_log "网络类失败，将在 ${RETRY_DELAY} 秒后重试（Ctrl+C 终止）..." info
+        sleep "${RETRY_DELAY}"
+    done
+}
+
 # ---------- list ----------
 
 function git_list() {
@@ -269,7 +314,30 @@ pull)
         --branch=*) arg_branch="${1#*=}"; shift ;;
         --no-retry) arg_retry="no"; shift ;;
         -h | --help) print_help; exit 0 ;;
-        *) invalid_param "$1" ;;
+        --tags)
+            print_log "--tags 是 fetch 的选项：./script/git_oper.sh fetch --tags（同步远端 tag）" error
+            exit 1
+            ;;
+        -*)
+            invalid_param "$1"
+            ;;
+        *)
+            if [ -n "${arg_branch}" ]; then
+                invalid_param "$1 (pull 只接受一个远端分支名)"
+            fi
+            case "$1" in
+            fetch | push | list | pull)
+                print_log "[$1] 是子命令，不能作为 pull 的参数。同步 tag 用：./script/git_oper.sh fetch --tags；推代码用：./script/git_oper.sh push <branch|tag>" error
+                exit 1
+                ;;
+            esac
+            if git show-ref --verify --quiet "refs/tags/$1"; then
+                print_log "[$1] 是 tag，pull 不会更新 tag。要同步远端 tag 用 ./script/git_oper.sh fetch --tags；要覆盖远端 tag 用 ./script/git_oper.sh push $1 -f。" error
+                exit 1
+            fi
+            arg_branch="$1"
+            shift
+            ;;
         esac
     done
     git_pull "${arg_remote}" "${arg_branch}" "${arg_retry}"
@@ -314,6 +382,26 @@ push)
     ;;
 list)
     git_list
+    ;;
+fetch)
+    arg_remote="origin"
+    arg_tags="no"
+    arg_retry="yes"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        -r | --remote)
+            [ $# -ge 2 ] || invalid_param "--remote needs a value"
+            arg_remote="$2"
+            shift 2
+            ;;
+        --remote=*) arg_remote="${1#*=}"; shift ;;
+        --tags) arg_tags="yes"; shift ;;
+        --no-retry) arg_retry="no"; shift ;;
+        -h | --help) print_help; exit 0 ;;
+        *) invalid_param "$1" ;;
+        esac
+    done
+    git_fetch "${arg_remote}" "${arg_tags}" "${arg_retry}"
     ;;
 -h | --help | help)
     print_help

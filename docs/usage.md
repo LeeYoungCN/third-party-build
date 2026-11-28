@@ -363,12 +363,14 @@ git tag v1.0.0
 git push origin v1.0.0     # 完成后 Release 附件是 8 个包 + 各自 .sha256
 ```
 
-也可以用 `script/git_oper.sh` 代替手写 push（网络抖动时自动重试，遇到需要人处理的错误立即停）：
+用 `script/git_oper.sh` 代替手写 git（网络抖动时自动重试，遇到需要人处理的错误立即停）：
 
 ```bash
 ./script/git_oper.sh push master            # 推本地 master
-./script/git_oper.sh push v1.0.0            # 推 tag
-./script/git_oper.sh push v1.0.0 --force    # tag 改指到别的提交后重推
+./script/git_oper.sh push v1.0.0            # 推 tag（远端已有同名 tag 会失败）
+./script/git_oper.sh push v1.0.0 -f         # = git push -f origin v1.0.0，tag 改指后重推
+./script/git_oper.sh fetch --tags           # 把远端 tag 同步到本地（含被改写的）
+./script/git_oper.sh pull master            # 拉远端 master 并 rebase
 ./script/git_oper.sh list                   # 看本地分支/tag
 ```
 
@@ -462,7 +464,7 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256` |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到 `release/*/cmake/`，并生成 `release/cmake/third_lib.cmake` |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量（CI 用 clang-cl，不需要） |
-| `script/git_oper.sh` | git 操作封装：`pull` / `push <分支\|tag>` / `list`；仅网络类错误自动重试 |
+| `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；仅网络类错误自动重试 |
 | `release/<preset>/` | 交付产物（入库），含 `cmake/third_lib.cmake` |
 | `release/cmake/` | 多预设入口：消费方 `set(THIRD_LIB_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |
