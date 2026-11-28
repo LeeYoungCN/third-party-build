@@ -333,8 +333,9 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
 - **入口**：直接用 `CMakePresets.json`（`cmake --preset <p>` + `cmake --build --preset <p>_build`），
   不调用 `cmake_tools.sh`，也不需要 `load_msvc_env.sh`；
 - **触发**：push / PR 到 `master` 只构建；推送 `v*` tag → 构建全部并创建 GitHub Release；`workflow_dispatch` 手动触发；
-- **CI 预设（6 个）**：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
-  `linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`；
+- **CI 预设（8 个）**：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
+  `msvc_x64_debug`、`msvc_x64_release`、`linux_gnu_release`、`linux_clang_release`、
+  `darwin_clang_release`；
 - **为什么只有 MSVC ABI 出 debug 包**：`msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 的 Debug 用
   `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用会 LNK2038，所以必须双份；
   MinGW / Linux / macOS 的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，只出 release 即可，
@@ -343,24 +344,29 @@ sha256sum -c third_lib-win_mingw_debug-v1.0.0.zip.sha256
   - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
   - MinGW：MSYS2 `pacman` 装 `mingw-w64-x86_64-{gcc,make}`，`C:\msys64\mingw64\bin` 加入 PATH；
-- **为什么不用 vcvars**：clang-cl 自己会去注册表找 MSVC 的 `INCLUDE/LIB`，所以 Windows 上
-  完全不需要 `cl.exe` 环境；`msvc_*`（cl.exe + Ninja）才需要，故不进 CI；
-- **不进 CI**：`msvc_x64|x86_{debug,release}`、`win_clang_msvc_*`、`win_clang_mingw_*`
+  - MSVC：`ilammy/msvc-dev-cmd@v1` 导入 vcvars（`arch: x64`），把 `INCLUDE/LIB/PATH`
+    写进 `GITHUB_ENV`，后面的 `cmake --preset msvc_x64_*` 才能找到 `cl.exe`；
+- **clang-cl 为什么不需要 vcvars**：它会自己按 registry 找 MSVC 的 `INCLUDE/LIB`；
+  `msvc_*`（cl.exe + Ninja）不行，必须显式导入；
+- **不进 CI**：`msvc_x86_{debug,release}`、`win_clang_msvc_*`、`win_clang_mingw_*`
   （后两者 preset 里缓存了本机 `D:/Programs/LLVM_msvc/bin/clang.exe`），本地用
   `load_msvc_env.sh` + `cmake --preset` 构建后 `package.sh` 打包。
+- **产物版本闸**：每个构建 job 在 install 后校验 `GTestConfigVersion.cmake` /
+  `cJSONConfigVersion.cmake` 的 `PACKAGE_VERSION` 与 `cmake/external_project/*.cmake`
+  的 pin 一致；不一致直接失败，避免旧产物被静默回写。改了 pin 之后要重新构建受影响的预设。
 
 发布：
 
 ```bash
 # 先改 CMakeLists.txt 的 THIRD_LIB_VERSION，更新 CHANGELOG.md，再打同名 tag
 git tag v1.0.0
-git push origin v1.0.0     # 完成后 Release 附件是 6 个包 + 各自 .sha256
+git push origin v1.0.0     # 完成后 Release 附件是 8 个包 + 各自 .sha256
 ```
 
 CI 会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.0.0` ↔ `1.0.0`），不一致直接失败；
 包名与 tag 完全一致：`third_lib-<preset>-v1.0.0.zip`。
 
-**推 tag 会回写 `release/`**：`publish` job 下载 6 个 job 的安装树 artifact，
+**推 tag 会回写 `release/`**：`publish` job 下载 8 个 job 的安装树 artifact，
 `rsync -a --delete` 到 master 的 `release/<preset>/`，提交 `ci: refresh release artifacts for <tag> [skip ci]`
 （无变化则不提交；`[skip ci]` 防止再触发构建）。master push 只构建验证、不回写，
 避免二进制产物反复刷新仓库历史。
@@ -369,7 +375,8 @@ CI 会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.0.0` ↔ `1.0.0`），�
 
 | 预设 | 入库产物 | 说明 |
 | --- | --- | --- |
-| `msvc_x64_{debug,release}`、`msvc_x86_{debug,release}` | 有 | 本地 `load_msvc_env.sh` + `cmake --preset` |
+| `msvc_x64_{debug,release}` | 有 | CI 构建（tag 时刷新）；也可本地 `load_msvc_env.sh` + `cmake --preset` |
+| `msvc_x86_{debug,release}` | 有 | 本地 `load_msvc_env.sh` + `cmake --preset` |
 | `win_clang_msvc_{debug,release}` | 有 | 同上（Clang + MSVC ABI 目标） |
 | `win_mingw_release`、`win_clang_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release` | 有 | 本地构建，tag 时 CI 会刷新 |
 | `win_clang_cl_{debug,release}` | 首次推 tag 后由 CI 生成 | clang-cl 自带 MSVC 环境定位 |
