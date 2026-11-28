@@ -55,16 +55,16 @@ if (NOT CMAKE_PRESET)
             set(RAW_CMAKE_PRESET "Darwin_Clang_${CMAKE_BUILD_TYPE}")
         else()
             message(FATAL_ERROR
-                "无法推断 CMAKE_PRESET：未知编译器 '${CMAKE_CXX_COMPILER_ID}'。"
-                "请显式指定 -DCMAKE_PRESET=<preset>")
+                "Cannot infer CMAKE_PRESET: unknown compiler '${CMAKE_CXX_COMPILER_ID}' on Darwin. "
+                "Pass -DCMAKE_PRESET=<preset> explicitly.")
         endif()
     else()
         message(FATAL_ERROR
-            "无法推断 CMAKE_PRESET：未知系统 '${CMAKE_SYSTEM_NAME}'。"
-            "请显式指定 -DCMAKE_PRESET=<preset>")
+            "Cannot infer CMAKE_PRESET: unknown system '${CMAKE_SYSTEM_NAME}'. "
+            "Pass -DCMAKE_PRESET=<preset> explicitly.")
     endif()
 
     string(TOLOWER "${RAW_CMAKE_PRESET}" RAW_CMAKE_PRESET)
     set(CMAKE_PRESET "${RAW_CMAKE_PRESET}")
-    message(STATUS "推断 CMAKE_PRESET: ${CMAKE_PRESET}")
+    message(STATUS "Inferred CMAKE_PRESET: ${CMAKE_PRESET}")
 endif()

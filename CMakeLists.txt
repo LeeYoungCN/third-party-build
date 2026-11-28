@@ -29,15 +29,38 @@ set(CMAKE_VERBOSE_MAKEFILE OFF)
 # 所以这里不设全局 warning/优化 flags：父工程的 flags 不会被子构建继承，
 # 需要额外选项时在 cmake/external_project/<repo>.cmake 的 CMAKE_ARGS 里按仓库传。
 
+# 仅兜底手工调用（不起作用的情况更多）：preset 的 <p>_debug/_release 都显式给了
+# CMAKE_BUILD_TYPE，script/cmake_tools.sh 也按预设后缀传 -DCMAKE_BUILD_TYPE，
+# 所以正常流程走不到这里。放在 preset_info 之前是必须的：推断预设名要用它拼后缀。
 if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Default CMAKE_BUILD_TYPE Debug" FORCE)
 endif()
 
+# 产出 CMAKE_PRESET（推断或沿用外层给的值）与 ARCHITECTURE（写进 third_lib_build.conf）。
+# preset / 脚本都会显式传 CMAKE_PRESET，推断分支同样只是“兜底手工调用”；
+# 但这一步不能省：CMAKE_PRESET 是 stamp/external_*/release 目录名的唯一来源。
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/preset_info.cmake)
 
 # 三方仓清单：同时也是 include 顺序（构建依赖顺序）。
 set(THIRD_LIB_EXTERNAL_PROJECTS cjson googletest)
 
+# ExternalProject 用到的几个目录（都由 CMAKE_PRESET 隔离，互不干扰）：
+#
+#   EXTERNAL_CODE_DIR   三方仓的源码目录 code/<repo>。
+#                       - 存在 code/<repo>/CMakeLists.txt 时用这份本地源码，不再 git clone；
+#                       - 不存在时才按 external_project/<repo>.cmake 里的 GIT_REPOSITORY 克隆到该位置；
+#                       - 已 gitignore，删掉即可回到"从 git 重新拉取"。
+#   EXTERNAL_STAMP_DIR  各仓库的构建步骤标记 stamp/<preset>/<repo>/，ExternalProject 靠它判断
+#                       "下载/配置/构建/安装"哪一步已经完成。改 GIT_TAG、改 CMAKE_ARGS 后想强制重跑，
+#                       删掉对应目录即可（或由 script/cmake_tools.sh --clean 清）。
+#   EXTERNAL_CACHE_DIR  可重新生成产物的总根 out/（整个目录 gitignore）：
+#                       out/build/<preset>（本工程自己的构建目录）、out/pkg（打包输出）、
+#                       以及下面两个 external_* 目录。删掉不会丢交付物。
+#   EXTERNAL_PREFIX_DIR 各仓库独立的 ExternalProject PREFIX（external_prefix/<preset>/<repo>）：
+#                       存放 ExternalProject 生成的下载/配置/构建脚本与临时文件，
+#                       不是安装目录（安装落在 EXTERNAL_INSTALL_DIR，即 release/<preset>/<repo>）。
+#   EXTERNAL_BUILD_DIR  各仓库自己的 CMake 构建树（external_build/<preset>/<repo>）：
+#                       BINARY_DIR，和本工程的 out/build/<preset> 是两套，互不覆盖。
 set(EXTERNAL_CODE_DIR          ${PROJECT_SOURCE_DIR}/code)
 set(EXTERNAL_STAMP_DIR         ${PROJECT_SOURCE_DIR}/stamp/${CMAKE_PRESET})
 set(EXTERNAL_CACHE_DIR         ${PROJECT_SOURCE_DIR}/out)
@@ -57,6 +80,7 @@ if (THIRD_LIB_TOP_LEVEL)
     endif()
 endif()
 
+# 每个三方仓的安装根：<CMAKE_INSTALL_PREFIX>/<repo>，即 release/<preset>/<repo>（交付物，入库）。
 set(EXTERNAL_INSTALL_DIR        ${CMAKE_INSTALL_PREFIX})
 
 if (THIRD_LIB_TOP_LEVEL)
