@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 把 cmake/config/*.cmake 同步到交付目录，供消费方 include。
 #
-# 只维护"一份"接入脚本：release/cmake/third_lib.cmake。
-#   - 消费方 set(THIRD_LIB_ROOT <third_party>) 后 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")，
+# 只维护"一份"接入脚本：release/cmake/third_lib_router.cmake。
+#   - 消费方 set(THIRD_LIB_ROOT <third_party>) 后 include("${THIRD_LIB_ROOT}/cmake/third_lib_router.cmake")，
 #     由脚本按消费方编译器 + 构建类型挑 <third_party>/<preset>；
 #   - release/<preset>/cmake/ 不再生成（每预设的包配置由各库自带，不再是 third_lib 的职责）；
 #     压缩包里那份由 script/package.sh 打包时注入，保证解压后自足。

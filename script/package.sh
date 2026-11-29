@@ -3,7 +3,7 @@
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
 # 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/）
-#              + release/cmake/third_lib.cmake（接入脚本，仓库里只有一份）
+#              + release/cmake/third_lib_router.cmake（接入脚本，仓库里只有一份）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
 #   unzip third_lib-win_mingw_debug-v1.2.0.zip -d third_party/win_mingw_debug
@@ -63,7 +63,7 @@ function print_help() {
     echo "    out/pkg/third_lib-<preset>-<tag>.<ext>.sha256"
     echo "    out/pkg/third_lib-<preset>-<tag>.manifest.json  (package versions + per-file SHA256)"
     echo ""
-    echo "Archive content: release/<preset>/* + cmake/third_lib.cmake + USAGE.md (docs/usage.md)"
+    echo "Archive content: release/<preset>/* + cmake/third_lib_router.cmake + USAGE.md (docs/usage.md)"
 }
 
 function init_package_preset() {
@@ -271,15 +271,15 @@ function package_preset_dir() {
         exit 1
     fi
 
-    # 接入脚本：仓库里只维护一份（cmake/config/third_lib.cmake，refresh 镜像到 release/cmake/），
-    # 打包时注入，让解压后的目录仍然可以直接 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")。
-    local access_script="${INSTALL_ROOT_DIR}/cmake/third_lib.cmake"
+    # 接入脚本：仓库里只维护一份（cmake/config/third_lib_router.cmake，refresh 镜像到 release/cmake/），
+    # 打包时注入，让解压后的目录仍然可以直接 include("${THIRD_LIB_ROOT}/cmake/third_lib_router.cmake")。
+    local access_script="${INSTALL_ROOT_DIR}/cmake/third_lib_router.cmake"
     if [ ! -f "${access_script}" ]; then
         # CI 上不跑 refresh_config_file.sh，直接取源文件
-        access_script="${ROOT_DIR}/cmake/config/third_lib.cmake"
+        access_script="${ROOT_DIR}/cmake/config/third_lib_router.cmake"
     fi
     if [ -f "${access_script}" ]; then
-        if ! mkdir -p "${stage_dir}/cmake" || ! cp "${access_script}" "${stage_dir}/cmake/third_lib.cmake"; then
+        if ! mkdir -p "${stage_dir}/cmake" || ! cp "${access_script}" "${stage_dir}/cmake/third_lib_router.cmake"; then
             print_log "Copy [${access_script}] to [${stage_dir}/cmake] failed." error
             rm -rf "${stage_dir}"
             exit 1

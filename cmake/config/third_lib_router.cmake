@@ -1,4 +1,4 @@
-# third_lib.cmake —— 消费方一键接入脚本（只做"路由"）
+# third_lib_router.cmake —— 消费方一键接入脚本（只做"路由"）
 #
 # 只有一份，放在多预设父目录（release/cmake/ 或 third_party/cmake/），打包时也会打进压缩包顶层。
 # 它只做一件事：**根据消费方自己的编译器与构建类型，选出对应的预设目录，并把该目录下各包的
@@ -7,7 +7,7 @@
 #
 #   # 指到放多个预设的目录（也可以直接指某个预设目录 / 解压后的包根目录）
 #   set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")
-#   include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")
+#   include("${THIRD_LIB_ROOT}/cmake/third_lib_router.cmake")
 #
 #   find_package(GTest CONFIG REQUIRED)        # → GTest::gtest / GTest::gtest_main
 #   find_package(cJSON CONFIG REQUIRED)        # → cjson
