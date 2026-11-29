@@ -84,6 +84,10 @@ target_compile_definitions(sqlite3_shared PRIVATE
     SQLITE_DQS=0)
 set_target_properties(sqlite3_shared PROPERTIES
     OUTPUT_NAME sqlite3
+    # 动态库和命令行都叫 sqlite3（落盘 bin/sqlite3.dll 与 bin/sqlite3.exe 不冲突），
+    # 但 MSVC 默认把链接 PDB 命名为 <OUTPUT_NAME>.pdb，两个 target 会在同一构建目录里
+    # 抢 sqlite3.pdb 并并行写入，触发 LNK1201；这里显式分开 PDB 名。
+    PDB_NAME sqlite3_shared
     # 导入库保持默认名 sqlite3.lib（MSVC）/ libsqlite3.dll.a（MinGW），
     # 这样 find_package(SQLite3) 默认命中动态库（动态优先的既定选择）；
     # 静态库输出名为 sqlite3_static.lib / libsqlite3_static.a，不会与之冲突。
@@ -94,7 +98,10 @@ set(_sqlite3_install_targets sqlite3 sqlite3_shared)
 if (EXISTS "${_sqlite3_src_dir}/shell.c")
     add_executable(sqlite3_shell "${_sqlite3_src_dir}/shell.c")
     target_link_libraries(sqlite3_shell PRIVATE sqlite3)
-    set_target_properties(sqlite3_shell PROPERTIES OUTPUT_NAME sqlite3)
+    set_target_properties(sqlite3_shell PROPERTIES
+        OUTPUT_NAME sqlite3
+        # 同 sqlite3_shared：产物名保持 sqlite3，但链接 PDB 独立，避免并行链接时抢同名 pdb。
+        PDB_NAME sqlite3_shell)
     list(APPEND _sqlite3_install_targets sqlite3_shell)
 else()
     message(STATUS "sqlite3: shell.c not found, skip building the sqlite3 CLI.")

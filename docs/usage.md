@@ -79,8 +79,12 @@ cmake --build --preset msvc_x64_debug_build   # 构建（targets 只有 all；�
 - 安装前缀由 preset 的 `installDir` 决定，固定为 `release/<preset>`，无需手动传 `-DCMAKE_INSTALL_PREFIX`。
 - 顶层没有 install 规则（每个三方仓在自己的 ExternalProject 步骤里安装），所以 build preset 只列 `all`：
   Makefile 生成器（macOS/Linux）在没有 install 规则时不会生成 `install` 目标。
-- 构建缓存、ExternalProject 工作目录都在 `out/`（已 gitignore）：
-  `out/build/<preset>`、`out/external_build/<preset>`、`out/external_prefix/<preset>`、`out/pkg`。
+- 构建缓存、ExternalProject 工作目录都在 `out/`（已 gitignore），并且按生命周期分两层：
+  - `out/build/<preset>`：本工程自己的构建目录，改父 `CMakeLists.txt`/`cmake/**` 就要重配；
+  - `out/external/<preset>/<repo>/{build,prefix,stamp}`：三方仓的 BINARY_DIR、PREFIX、步骤标记，
+    只有改 `GIT_TAG`/`CMAKE_ARGS` 或删 stamp 才重建。`build/prefix/stamp` 必须同生共死
+    （只删 build 而留 stamp，ExternalProject 会认为步骤已完成然后在空目录里失败）；
+  - `out/pkg`：打包输出。
 - 只要构建某个三方库：`cmake --build --preset <p>_build --target cjson`（target 名即仓库名）。
 
 ### 方式 B：用脚本
@@ -91,10 +95,11 @@ cmake --build --preset msvc_x64_debug_build   # 构建（targets 只有 all；�
 ./script/cmake_tools.sh --preset msvc_x64_debug --configure    # 只配置（打印摘要）
 ./script/cmake_tools.sh --preset msvc_x64_debug --list         # 回看本次配置生成的全部参数
 
-# 清理（默认只删构建目录，不动本地的 release/<preset>）
+# 清理（默认只删本工程构建目录，不动三方仓状态和 release/<preset>）
 ./script/cmake_tools.sh --preset msvc_x64_debug --clean              # = --clean=build
+./script/cmake_tools.sh --preset msvc_x64_debug --clean=external     # 删 out/external/<preset>（三方仓 build/prefix/stamp，需重新下载编译）
 ./script/cmake_tools.sh --preset msvc_x64_debug --clean=install      # 会删 release/<preset>（本地产物，可重建）
-./script/cmake_tools.sh --preset msvc_x64_debug --clean=all
+./script/cmake_tools.sh --preset msvc_x64_debug --clean=all          # 以上全删
 ```
 
 脚本内部会调用 `source script/load_msvc_env.sh` 准备 MSVC 环境，所以 MSVC 预设不需要额外 export。
@@ -531,7 +536,8 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 
 **4）`--clean` 把 `release/<preset>` 删了**
 `release/<preset>` 是本地构建产物（不进 git）。`--clean` 默认只删 `out/build/<preset>`；
-`--clean=install` / `--clean=all` 会删它，脚本会先打印 warning。误删后重新构建该预设，
+`--clean=external` 删 `out/external/<preset>`（三方仓 build/prefix/stamp，删了要重新下载编译）；
+`--clean=install` / `--clean=all` 会删 `release/<preset>`，脚本会先打印 warning。误删后重新构建该预设，
 或从 GitHub Release 下载对应压缩包解压。
 
 **5）`ExternalProject_Add` 报需要 `HG_REPOSITORY`/`CVS_REPOSITORY` 之一**
@@ -601,7 +607,11 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | `script/refresh_config_file.sh` | 在 `release/cmake/` 维护唯一一份接入脚本，并清理旧的每预设副本 |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量（CI 用 clang-cl，不需要） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；仅网络类错误自动重试 |
-| `release/<preset>/` | 本地构建产物（**不进 git**）：`cjson/`、`googletest/`、`sqlite3/` |
+| `release/<preset>/` | 交付产物（**不进 git**）：`cjson/`、`googletest/`、`sqlite3/` |
+| `out/build/<preset>/` | 本工程自己的构建目录（**不进 git**） |
+| `out/external/<preset>/<repo>/{build,prefix,stamp}/` | 三方仓中间状态（**不进 git**）；build/prefix/stamp 必须一起删，`--clean=external` 就是删这个目录 |
+| `out/pkg/` | 打包输出（**不进 git**） |
+| `code/<repo>/` | 三方仓源码（**不进 git**）：本地源码优先，否则 clone；sqlite3 是解压后的 amalgamation |
 | `release/cmake/` | 唯一一份接入脚本：消费方 `set(THIRD_PARTY_BUILD_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |
 | `README.md` | 项目概览、目录结构与接入说明 |

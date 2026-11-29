@@ -7,6 +7,45 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-11-29 ExternalProject 的 build/prefix/stamp 必须同生共死，也别和本工程 build 混放
+
+**现象**
+- 中间产物散在仓库根的 `stamp/<preset>/<repo>`、`out/external_build/<preset>/<repo>`、
+  `out/external_prefix/<preset>/<repo>` 三处，同一个库的状态要翻三个地方；想“清一下某个库重编”
+  很容易只删了 build 树。
+
+**根因**
+- ExternalProject 的步骤完成与否只由 `STAMP_DIR` 里的标记决定，`BINARY_DIR`/`PREFIX` 只是被它引用。
+  只删 build 树而留下 `<repo>-done` 标记，后续构建会认为步骤已完成，然后在空目录里构建并失败
+  （或行为不可预期）；反之只删 stamp 会重跑 configure，但 PREFIX 里的旧脚本可能还引用老路径。
+- 而本工程自己的 `out/build/<preset>` 和三方仓构建树的生命周期完全不同：改父
+  `CMakeLists.txt`/`cmake/**` 就要重配本工程（秒级），但三方仓不该因此重编（分钟级）。
+  把两者放进同一个会被 `--clean=build` 删除的目录，就是让“清自己的缓存”顺带毁掉三方仓状态。
+
+**修复/规避**
+- 三方仓按仓库收拢到 `out/external/<preset>/<repo>/{build,prefix,stamp}`（`EXTERNAL_ROOT_DIR`），
+  “清某个库”= 删 `out/external/<preset>/<repo>`，三样一起没，不会出现 stamp 与 build 树不一致。
+- 本工程构建目录仍是 `out/build/<preset>`，`--clean=build` 只清它；新增 `--clean=external`
+  专门清三方仓状态，`--clean=all` 三者（本工程、三方仓、`release/<preset>`）一起清。
+- `code/<repo>`（源码）刻意留在仓库根、不放进 `out/`：它可能是手改过的工作副本，不属于可随意
+  删除的中间产物。
+
+**验证方式**
+- 改完在 `msvc_x64_debug` 上跑 `cmake_tools.sh --configure --build --install`，确认生成的是
+  `out/external/msvc_x64_debug/{cjson,googletest,sqlite3}/{build,prefix,stamp}`，且旧的
+  `stamp/`、`out/external_build/`、`out/external_prefix/` 不再被写入。
+- `--clean=external --preset <p>` 后重新构建该预设能从头跑通（下载/配置/编译/安装各步骤重新出现）。
+
+**适用范围**
+- 所有用 `ExternalProject_Add` 的 superbuild；单一 CMake 工程（无 ExternalProject）不涉及。
+- 不适用于把三方仓源码直接 `add_subdirectory`/`FetchContent` 进本工程构建树的做法——那种情况下
+  三方仓本来就和本工程共用构建目录、共用清理语义。
+
+**关联**
+- `CMakeLists.txt`（`EXTERNAL_ROOT_DIR`）、`cmake/external_project/{cjson,googletest,sqlite3}.cmake`、
+  `script/cmake_tools.sh`（`clean_env`）、`cmake/configure/configure_summary.cmake`、
+  `README.md`/`docs/usage.md` 的目录表。
+
 ## 2026-11-29 包专属的 CMake 消费辅助跟着包发，不要塞进通用路由脚本
 
 **现象**
@@ -180,7 +219,7 @@
 **关联**
 - 触发文件：`README.md`（已还原并重做）；同类风险文件：`docs/usage.md`、`docs/lessons.md`、`CHANGELOG.md`。
 
-## 2026-11-29 同一个 amalgamation 要同时出静态库、动态库和命令行时的三个坑
+## 2026-11-29 同一个 amalgamation 要同时出静态库、动态库和命令行时的坑
 
 **现象**
 - 需求从「sqlite3 只出静态库」变成「静态 + 动态 + `sqlite3` 命令行」，三个产物装在同一个
@@ -210,6 +249,21 @@
   让 CMake 按 target 类型各归其位，不要在驱动工程里手写 `install(FILES ...dll)`。
 - 完整源码树（`sqlite-src-*`）不能当 amalgamation 用：本仓判据仍是 `code/sqlite3/sqlite3.c`，
   要固定版本就拿官方 `sqlite-amalgamation-<code>.zip`（含 `shell.c`）。
+- **后续变化（同日晚，动态优先）**：上面的 `ARCHIVE_OUTPUT_NAME sqlite3_import` 已被取代——
+  现在改成动态库默认：动态导入库保持 `sqlite3`/`libsqlite3.dll.a`（让 `FindSQLite3` 命中动态库），
+  静态库输出名统一加 `_static`（`sqlite3_static.lib`/`libsqlite3_static.a`），
+  静态消费走包自带 `SQLite3Static` 包配置。命名规则见本文件「同一个 amalgamation…」之外的
+  「`FindSQLite3` 按文件名选库」条目。
+
+**补充坑：MSVC 下动态库与命令行并行链接会抢同名 PDB（`LNK1201`）**
+- 现象：`--clean=all` 后重新构建，`Performing build step for 'sqlite3'` 阶段随机失败：
+  `LINK : fatal error LNK1201: 写入程序数据库 ".../sqlite3/build/sqlite3.pdb" 时出错`，
+  重跑有时又成功（并行调度顺序不同）。
+- 根因：动态库 `sqlite3_shared` 和命令行 `sqlite3_shell` 都设了 `OUTPUT_NAME sqlite3`
+  （产物 `bin/sqlite3.dll` 与 `bin/sqlite3.exe` 分属不同目录，不冲突），但 MSVC 默认把**链接 PDB**
+  命名成 `<OUTPUT_NAME>.pdb`，两个 target 于是在同一构建目录里并行写同一个 `sqlite3.pdb`。
+- 修复/规避：给两个 target 显式设置独立的 `PDB_NAME`（`sqlite3_shared` / `sqlite3_shell`），
+  产物名不变；只改 `OUTPUT_NAME` 而不管 PDB 的写法在 MSVC 上不可靠。
 
 **验证方式**
 - MSVC Release 实测：`install/lib/sqlite3.lib`(3.3MB)、`install/lib/sqlite3_import.lib`(67KB)、

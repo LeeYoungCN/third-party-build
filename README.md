@@ -61,7 +61,11 @@
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；只有网络类错误自动重试，`non-fast-forward`、冲突、tag 已存在等需要人处理的错误立即退出 |
 | `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包；推 tag 时发 Release（包 + `.sha256` + manifest + `SHA256SUMS.txt`），**不回写仓库** |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到本地的 `release/cmake/`（并删除过期片段） |
-| `release/<preset>/` | 本地构建产物（**不进 git**）：`cjson/`、`googletest/`、`sqlite3/` |
+| `release/<preset>/` | 交付产物（**不进 git**）：`cjson/`、`googletest/`、`sqlite3/`，可整目录拷给消费方或打包 |
+| `out/build/<preset>/` | 本工程自己的构建目录（CMakeCache/生成器文件/`third_party_build.conf`），**不进 git** |
+| `out/external/<preset>/<repo>/{build,prefix,stamp}/` | 三方仓的中间状态（BINARY_DIR、ExternalProject PREFIX、步骤标记），**不进 git**；`build/prefix/stamp` 必须同生共死，删一个就要三个一起删 |
+| `out/pkg/` | `script/package.sh` 的打包输出，**不进 git** |
+| `code/<repo>/` | 三方仓源码（优先用本地源码，否则 clone；sqlite3 是解压后的 amalgamation），**不进 git**；里面可能有你手改过的源码，删除前想清楚 |
 | `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
 | `docs/lessons.md` | 踩坑与经验记录（改脚本/CMake 前值得扫一眼） |
 | `CHANGELOG.md` | 版本变更记录，与 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 对应 |
@@ -73,8 +77,13 @@
 - **消费方不需要 `ExternalProject`**：它们直接 `find_package` 预编译产物；是否同时保留
   “源码内联构建”（`FetchContent`/submodule）由消费方自己决定，与本仓无关。
 - **一预设一前缀**：`release/<preset>/{cjson,googletest,sqlite3}` 各自可独立消费——
-  cjson/googletest 带 `<Pkg>Config.cmake`，sqlite3 用 CMake 自带的 `FindSQLite3`；
+  三个包都自带 `<Pkg>Config.cmake`（sqlite3 还有静态库的 `SQLite3Static`），
   预设目录可单独拷走 / 解压即用。
+- **两层中间产物，生命周期不同**：`out/build/<preset>/` 是本工程的构建目录，改父
+  `CMakeLists.txt`/`cmake/**` 就得重配（秒级）；`out/external/<preset>/<repo>/` 是三方仓的
+  build/prefix/stamp，只有改 `GIT_TAG`/`CMAKE_ARGS` 或删 stamp 才重建（分钟级），所以不能混。
+  `--clean=build` 只清本工程；`--clean=external` 清某个预设的三方仓状态；`--clean=all` 两者加
+  `release/<preset>` 一起清。
 - **ABI 只在 MSVC 族分叉**：`msvc_*`、`win_clang_cl_*`、`win_clang_msvc_*` 的 Debug(`/MDd`)
   与 Release(`/MD`) 包不能互换，其余族 Debug 只多 `-g`。
 - **只发布 `gtest`**（`BUILD_GMOCK=OFF`）：`gmock` 需要额外依赖，且当前没有消费方。

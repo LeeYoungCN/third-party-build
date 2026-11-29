@@ -2,11 +2,12 @@ include(ExternalProject)
 
 set(SQLITE3_NAME sqlite3)
 
-set(SQLITE3_PREFIX_DIR    ${EXTERNAL_PREFIX_DIR}/${SQLITE3_NAME})
+set(SQLITE3_ROOT_DIR      ${EXTERNAL_ROOT_DIR}/${SQLITE3_NAME})
+set(SQLITE3_PREFIX_DIR    ${SQLITE3_ROOT_DIR}/prefix)
 set(SQLITE3_SRC_DIR       ${EXTERNAL_CODE_DIR}/${SQLITE3_NAME})
-set(SQLITE3_BUILD_DIR     ${EXTERNAL_BUILD_DIR}/${SQLITE3_NAME})
+set(SQLITE3_BUILD_DIR     ${SQLITE3_ROOT_DIR}/build)
 set(SQLITE3_INSTALL_DIR   ${EXTERNAL_INSTALL_DIR}/${SQLITE3_NAME})
-set(SQLITE3_STAMP_DIR     ${EXTERNAL_STAMP_DIR}/${SQLITE3_NAME})
+set(SQLITE3_STAMP_DIR     ${SQLITE3_ROOT_DIR}/stamp)
 
 # SQLite 和其它三方仓有两点不同，所以这一段和 cjson.cmake / googletest.cmake 不长得一样：
 #   1. 上游没有 CMake 工程（源码树要靠 Tcl + autoconf 生成 amalgamation），所以固定用官方

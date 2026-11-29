@@ -59,7 +59,20 @@ CI 会校验 tag 与版本号一致。
 - `ThirdPartyBuildConfig.cmake` 里的包清单抽成 `_third_party_build_package_names`
   （`cjson googletest sqlite3`），预设候选判据、缺包报错文案、`CMAKE_PREFIX_PATH` 追加统一由它推导，
   后续再加库只需改这一处与 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_EXTERNAL_PROJECTS`。
+- **中间产物目录收拢（破坏性，仅影响本地构建缓存）**：三方仓的 build/prefix/stamp 从
+  `stamp/<preset>/<repo>`、`out/external_build/<preset>/<repo>`、`out/external_prefix/<preset>/<repo>`
+  统一成 `out/external/<preset>/<repo>/{build,prefix,stamp}`，按仓库收拢；本工程自己的构建目录仍是
+  `out/build/<preset>`，两者不混。旧目录可以直接删掉（都是可再生成的中间状态），首次配置会按新路径重建。
+  `script/cmake_tools.sh` 的清理档位新增 `--clean=external`（删某个预设的三方仓状态），
+  `--clean=all` 现在也会删 `out/external/<preset>`。
 - 版本号 `1.2.0` → `1.3.0`。
+
+### 修复
+
+- MSVC 下并行构建 sqlite3 时偶发 `LNK1201: 写入程序数据库 sqlite3.pdb 时出错`：动态库与命令行
+  都叫 `sqlite3`（产物 `bin/sqlite3.dll` / `bin/sqlite3.exe`），CMake 默认把链接 PDB 也命名成
+  `<OUTPUT_NAME>.pdb`，两个 target 在同一构建目录里抢同名 pdb。现在给它们显式设置
+  `PDB_NAME sqlite3_shared` / `PDB_NAME sqlite3_shell`，产物名不变。
 
 ### 升级注意
 

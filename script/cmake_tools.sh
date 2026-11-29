@@ -20,6 +20,7 @@ source "${SCRIPT_DIR}/common_func.sh"
 cd "${ROOT_DIR}" || exit 1
 
 readonly BUILDCACHE_ROOT_DIR="${ROOT_DIR}/out/build"
+readonly EXTERNAL_ROOT_DIR="${ROOT_DIR}/out/external"
 readonly INSTALL_ROOT_DIR="${ROOT_DIR}/release"
 readonly TOOLCHAIN_FILE_DIR="${ROOT_DIR}/cmake/toolchains"
 readonly BUILD_CONFIG_NAME="third_party_build.conf"
@@ -61,8 +62,10 @@ function print_help() {
     echo "$(basename "$0") [options]"
     echo "Options:"
     echo "    -c, --clean[=<clean-type>]         Clean build cache. Default clean build."
-    echo "                                       Types: build(default), install, all"
-    echo "                                       WARN: install/all 会删除 release/<preset> 交付目录"
+    echo "                                       Types: build(default), external, install, all"
+    echo "                                       WARN: external/all 会删除 out/external/<preset>"
+    echo "                                             三方仓 build/prefix/stamp，需重新下载编译；"
+    echo "                                             install/all 会删除 release/<preset> 交付目录"
     echo ""
     echo "    -s, --preset[=<preset-name>]       CMake configure preset."
     echo "                                       List all presets: --preset=list"
@@ -95,23 +98,32 @@ function clean_env() {
     # 用解析后的 cmake_preset：未显式给 --preset 时清当前平台默认预设，
     # 而不是把整个 out/build、release 目录删掉。
     local build_dir="${BUILDCACHE_ROOT_DIR}/${cmake_preset}"
+    local external_dir="${EXTERNAL_ROOT_DIR}/${cmake_preset}"
     local install_dir="${INSTALL_ROOT_DIR}/${cmake_preset}"
 
     case "${arg_clean_type}" in
     all)
         rm_dir "${build_dir}"
+        # 三方仓的 build/prefix/stamp 必须一起删：只删 build 树而留下 stamp，
+        # ExternalProject 会认为步骤已完成，然后在空目录里构建并失败。
+        print_log "Remove external project state [${external_dir}] (三方仓 build/prefix/stamp), 需要重新下载编译。" warning
+        rm_dir "${external_dir}"
         print_log "Remove install dir [${install_dir}] (交付产物), 需要重新构建并 install。" warning
         rm_dir "${install_dir}"
         ;;
     build)
         rm_dir "${build_dir}"
         ;;
+    external)
+        print_log "Remove external project state [${external_dir}] (三方仓 build/prefix/stamp), 需要重新下载编译。" warning
+        rm_dir "${external_dir}"
+        ;;
     install)
         print_log "Remove install dir [${install_dir}] (交付产物), 需要重新构建并 install。" warning
         rm_dir "${install_dir}"
         ;;
     list)
-        echo "build(default), install, all"
+        echo "build(default), external, install, all"
         ;;
     *)
         print_log "Invalid clean type: [${arg_clean_type}]" error

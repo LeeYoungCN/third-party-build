@@ -46,28 +46,33 @@ set(THIRD_PARTY_BUILD_EXTERNAL_PROJECTS cjson googletest sqlite3)
 
 # ExternalProject 用到的几个目录（都由 CMAKE_PRESET 隔离，互不干扰）：
 #
-#   EXTERNAL_CODE_DIR   三方仓的源码目录 code/<repo>。
+# 生命周期分两类，不要混：
+#   - out/build/<preset>          本工程自己的构建目录（改父 CMakeLists/cmake/** 就重建，秒级）；
+#   - out/external/<preset>/...   三方仓的 build/prefix/stamp（只有改 GIT_TAG/CMAKE_ARGS
+#                                 或删 stamp 才重建，分钟级）——三者必须同生共死：
+#                                 删了 build 树却留着 stamp，ExternalProject 会跳过步骤后失败。
+#
+#   EXTERNAL_ROOT_DIR   三方仓中间状态的总根 out/external/<preset>/，每个仓库一个子目录：
+#                         <repo>/build/   BINARY_DIR：该仓库自己的 CMake 构建树
+#                         <repo>/prefix/  ExternalProject PREFIX：下载/配置/构建脚本与临时文件
+#                         <repo>/stamp/   构建步骤标记，ExternalProject 靠它判断哪一步已完成
+#                       "删掉某个库的全部状态" = 删 out/external/<preset>/<repo>。
+#   EXTERNAL_CODE_DIR   三方仓的源码目录 code/<repo>（在仓库根，故意不放进 out/：
+#                       里面可能是你手改过的源码，不是可随意删除的中间产物）。
 #                       - 存在 code/<repo>/CMakeLists.txt 时用这份本地源码，不再 git clone；
 #                       - 不存在时才按 external_project/<repo>.cmake 里的 GIT_REPOSITORY 克隆到该位置；
 #                       - sqlite3 例外：上游没有 CMake 工程，判据是 code/sqlite3/sqlite3.c，
 #                         不存在时下载官方 amalgamation 压缩包（见 sqlite3.cmake）；
 #                       - 已 gitignore，删掉即可回到"从 git 重新拉取"。
-#   EXTERNAL_STAMP_DIR  各仓库的构建步骤标记 stamp/<preset>/<repo>/，ExternalProject 靠它判断
-#                       "下载/配置/构建/安装"哪一步已经完成。改 GIT_TAG、改 CMAKE_ARGS 后想强制重跑，
-#                       删掉对应目录即可（或由 script/cmake_tools.sh --clean 清）。
 #   EXTERNAL_CACHE_DIR  可重新生成产物的总根 out/（整个目录 gitignore）：
-#                       out/build/<preset>（本工程自己的构建目录）、out/pkg（打包输出）、
-#                       以及下面两个 external_* 目录。删掉不会丢交付物。
-#   EXTERNAL_PREFIX_DIR 各仓库独立的 ExternalProject PREFIX（external_prefix/<preset>/<repo>）：
-#                       存放 ExternalProject 生成的下载/配置/构建脚本与临时文件，
-#                       不是安装目录（安装落在 EXTERNAL_INSTALL_DIR，即 release/<preset>/<repo>）。
-#   EXTERNAL_BUILD_DIR  各仓库自己的 CMake 构建树（external_build/<preset>/<repo>）：
-#                       BINARY_DIR，和本工程的 out/build/<preset> 是两套，互不覆盖。
-set(EXTERNAL_CODE_DIR          ${PROJECT_SOURCE_DIR}/code)
-set(EXTERNAL_STAMP_DIR         ${PROJECT_SOURCE_DIR}/stamp/${CMAKE_PRESET})
+#                       out/build/<preset>（本工程构建目录）、out/pkg（打包输出）、
+#                       以及下面的 out/external/<preset>。
+#
+# 安装目录不在这里：每个仓库装到 EXTERNAL_INSTALL_DIR（即 release/<preset>/<repo>），
+# 那是交付物，和中间产物严格分开。
 set(EXTERNAL_CACHE_DIR         ${PROJECT_SOURCE_DIR}/out)
-set(EXTERNAL_PREFIX_DIR        ${EXTERNAL_CACHE_DIR}/external_prefix/${CMAKE_PRESET})
-set(EXTERNAL_BUILD_DIR         ${EXTERNAL_CACHE_DIR}/external_build/${CMAKE_PRESET})
+set(EXTERNAL_CODE_DIR          ${PROJECT_SOURCE_DIR}/code)
+set(EXTERNAL_ROOT_DIR          ${EXTERNAL_CACHE_DIR}/external/${CMAKE_PRESET})
 
 if (THIRD_PARTY_BUILD_TOP_LEVEL)
     # 交付路径固定为 release/<preset>（CMakePresets.json 的 installDir 也指向这里）：
