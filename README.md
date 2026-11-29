@@ -194,26 +194,28 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` �
 ### sqlite3 的三个产物
 
 `<preset>/sqlite3/` 下同时产出静态库、动态库和命令行。**默认走动态库**（和 cJSON 一致，符合“预编译分发包”的语义）：
-导入库保持 `sqlite3` 这个名字，静态库刻意改名，保证 `find_package(SQLite3)` 命中动态库。
+导入库保持 `sqlite3` 这个名字，静态库统一加 `_static` 后缀，保证 `find_package(SQLite3)` 命中动态库。
 
 | 文件 | 是什么 | 用途 |
 | --- | --- | --- |
 | `lib/sqlite3.lib`（MSVC）/ `lib/libsqlite3.dll.a`（MinGW）/ `lib/libsqlite3.so*`、`lib/libsqlite3.dylib` | 动态库的导入库/共享库 | `find_package(SQLite3)` 默认命中它 |
 | `bin/sqlite3.dll`（MSVC/MinGW）/ `lib/libsqlite3.so*`、`lib/libsqlite3.dylib` | 动态库本体 | 运行期需要随 exe 分发（Windows）或用 rpath 找到 |
-| `lib/libsqlite3.lib`（MSVC）/ `lib/libsqlite3_static.a`（MinGW、Linux、macOS） | 静态库 | 要静态链接时用 `ThirdPartyBuild::sqlite3_static` |
+| `lib/sqlite3_static.lib`（MSVC）/ `lib/libsqlite3_static.a`（MinGW、Linux、macOS） | 静态库 | 要静态链接时用 `find_package(SQLite3Static CONFIG)` → `SQLite3::SQLite3Static` |
 | `bin/sqlite3` / `bin/sqlite3.exe` | SQLite 命令行 | 手工查询 `.db`、验证产物；静态链接，不依赖 dll；没有 `shell.c` 时跳过构建 |
 | `include/sqlite3.h`、`include/sqlite3ext.h` | 头文件 | 静态/动态共用 |
+| `lib/cmake/SQLite3/`、`lib/cmake/SQLite3Static/` | 本包自带的 CMake 包配置 | 把 `<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH` 后直接 `find_package`，不依赖接入脚本 |
 
-- **默认动态**：`find_package(SQLite3 REQUIRED)` + `SQLite3::SQLite3`，`SQLite3_LIBRARY` 就是导入库
-  `lib/sqlite3.lib`；运行时把 `sqlite3.dll` 部署到 exe 旁边：
+- **默认动态**：sqlite3 包自带 `lib/cmake/SQLite3/`，把 `<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH`
+  （或直接 include 仓库的 `ThirdPartyBuildConfig.cmake`）后：
   ```cmake
-  find_package(SQLite3 REQUIRED)
+  find_package(SQLite3 CONFIG REQUIRED)      # 不带 CONFIG 则走 CMake 自带 FindSQLite3
   target_link_libraries(${PROJECT_NAME} PRIVATE SQLite3::SQLite3)
   third_party_build_deploy_runtime_libraries(${PROJECT_NAME} sqlite3)   # 构建后拷 dll
   ```
-- **要静态**：用接入脚本导出的 imported target，静态链接后 exe 不依赖 dll：
+- **要静态**：sqlite3 包另有 `lib/cmake/SQLite3Static/`，不依赖接入脚本，单独 `find_package` 即可用：
   ```cmake
-  target_link_libraries(${PROJECT_NAME} PRIVATE ThirdPartyBuild::sqlite3_static)
+  find_package(SQLite3Static CONFIG REQUIRED)
+  target_link_libraries(${PROJECT_NAME} PRIVATE SQLite3::SQLite3Static)
   ```
 - **命令行**：`<preset>/sqlite3/bin/sqlite3 --version` 应输出 `3.54.1 ...`；打包时 `bin/` 和 `lib/`
   都会进压缩包与 manifest，运行期不需要额外安装。
@@ -232,7 +234,7 @@ include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
 
 find_package(cJSON CONFIG REQUIRED)        # → cjson
 find_package(GTest CONFIG REQUIRED)        # → GTest::gtest / GTest::gtest_main
-find_package(SQLite3 REQUIRED)             # → SQLite3::SQLite3（CMake < 4.3 只有 SQLite::SQLite3）注意不加 CONFIG
+find_package(SQLite3 CONFIG REQUIRED)      # → SQLite3::SQLite3（动态，带 dll 路径；不加 CONFIG 则走 FindSQLite3）
 
 target_link_libraries(${PROJECT_NAME} PRIVATE cjson SQLite3::SQLite3)
 target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_main)
@@ -244,7 +246,9 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 | --- | --- | --- |
 | `cjson` | `cjson/lib/cmake/cJSON/` | cJSON 上游导出；构建时已被改写为可重定位，`IMPORTED_IMPLIB`/`IMPORTED_LOCATION` 都按自身位置推导 |
 | `GTest::gtest` / `GTest::gtest_main` | `googletest/lib/cmake/GTest/` | googletest 自带 `GTestConfig.cmake`，本身可重定位 |
-| `SQLite3::SQLite3`（CMake ≥ 4.3）/ `SQLite::SQLite3` | CMake 自带 `FindSQLite3` | sqlite3 上游**不发** CMake 包配置，靠 MODULE 模式在前缀路径下找 `include/sqlite3.h` + `lib/`；不要加 `CONFIG` |
+| `SQLite3::SQLite3` | `sqlite3/lib/cmake/SQLite3/`（本仓生成） | `find_package(SQLite3 CONFIG)`：动态库默认，target 同时带 `IMPORTED_IMPLIB` 与 dll 路径；`SQLite::SQLite3` 作为旧名转发 |
+| `SQLite3::SQLite3Static` | `sqlite3/lib/cmake/SQLite3Static/`（本仓生成） | `find_package(SQLite3Static CONFIG)`：静态库，Linux/macOS 自动带 `dl`/`pthread` |
+| 不带 `CONFIG` 时 | CMake 自带 `FindSQLite3` | 旧用法仍可用：MODULE 模式在前缀路径下找 `include/sqlite3.h` + `lib/`，默认命中动态库的导入库 |
 
 行为细节：
 

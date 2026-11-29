@@ -244,12 +244,22 @@ jobs:
           echo "  sqlite3 shared: ${sqlite3_shared}"
 
           # 动态默认的前提是导入库占住 sqlite3 这个名字；静态库必须是改过名的文件。
-          sqlite3_static="$(find "release/${preset}/sqlite3" -type f \( -name 'libsqlite3.lib' -o -name 'libsqlite3_static.a' \) | head -1)"
+          sqlite3_static="$(find "release/${preset}/sqlite3" -type f \( -name 'sqlite3_static.lib' -o -name 'libsqlite3_static.a' \) | head -1)"
           if [ -z "${sqlite3_static}" ]; then
-            echo "::error::${preset}: sqlite3 static library (libsqlite3.lib / libsqlite3_static.a) missing"
+            echo "::error::${preset}: sqlite3 static library (sqlite3_static.lib / libsqlite3_static.a) missing"
             exit 1
           fi
           echo "  sqlite3 static: ${sqlite3_static}"
+          # sqlite3 的包配置跟着包一起发布，消费方不 include 路由脚本也能 find_package。
+          for pkg in SQLite3 SQLite3Static; do
+            for f in "${pkg}Config.cmake" "${pkg}ConfigVersion.cmake"; do
+              if [ ! -f "release/${preset}/sqlite3/lib/cmake/${pkg}/${f}" ]; then
+                echo "::error::${preset}: sqlite3 package config release/${preset}/sqlite3/lib/cmake/${pkg}/${f} missing"
+                exit 1
+              fi
+            done
+          done
+          echo "  sqlite3 config: SQLite3, SQLite3Static"
           case "${preset}" in
             msvc_*|win_clang*)
               # MSVC 上导入库与静态库同名会互相覆盖；lib/sqlite3.lib 必须是导入库，
@@ -420,15 +430,16 @@ jobs:
               （旧的 `third_lib.cmake` / `ThirdLibConfig.cmake` 不再提供）。
             - **预编译产物不再进 git**：`release/` 已加到 `.gitignore`，请从下面的附件获取压缩包，
               或用 `cmake --preset <preset>` 本地构建。
-            - **新增 sqlite3（3.54.1）**：压缩包里多了 `sqlite3/`，同时产出动态库、静态库和命令行：
+            - **新增 sqlite3（3.54.1）**：压缩包里多了 `sqlite3/`，同时产出动态库、静态库、命令行和包配置：
               `include/sqlite3.h`、`lib/sqlite3.lib|libsqlite3.dll.a|libsqlite3.so*|libsqlite3.dylib`
               （动态库导入库/共享库，`bin/sqlite3.dll` 在 Windows 的 `bin/` 下）、
-              `lib/libsqlite3.lib|libsqlite3_static.a`（静态库，刻意改名）、`bin/sqlite3[.exe]`（命令行）。
-              接入脚本已把该目录加进 `CMAKE_PREFIX_PATH`，消费方用 `find_package(SQLite3 REQUIRED)` 后链
-              `SQLite3::SQLite3`（CMake 3.14–4.2 只有 `SQLite::SQLite3`），**默认命中动态库**，
-              记得用 `third_party_build_deploy_runtime_libraries()` 部署 dll；要静态链接改用接入脚本
-              导出的 `ThirdPartyBuild::sqlite3_static`。注意 sqlite3 上游不发 CMake 包配置，
-              `find_package` 不能加 `CONFIG`。
+              `lib/sqlite3_static.lib|libsqlite3_static.a`（静态库，加 `_static` 后缀）、`bin/sqlite3[.exe]`（命令行）。
+              sqlite3 自带 `lib/cmake/SQLite3/` 与 `lib/cmake/SQLite3Static/` 两个包配置：把
+              `<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH` 后，
+              `find_package(SQLite3 CONFIG REQUIRED)` 拿动态库（target 带 dll 路径）、
+              `find_package(SQLite3Static CONFIG REQUIRED)` 拿静态库；不加 `CONFIG` 则走 CMake 自带的
+              `FindSQLite3`。**默认命中动态库**，记得用 `third_party_build_deploy_runtime_libraries()`
+              部署 dll。接入脚本只把包目录加进前缀，`ThirdPartyBuild::sqlite3_static` 已移除。
 
             ## 附件说明
 

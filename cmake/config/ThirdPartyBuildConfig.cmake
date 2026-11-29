@@ -15,8 +15,9 @@
 #   target_link_libraries(test PRIVATE GTest::gtest GTest::gtest_main)
 #   target_link_libraries(app  PRIVATE cjson SQLite3::SQLite3)
 #
-#   # sqlite3 默认解析到动态库；要静态链接改用本脚本导出的 imported target：
-#   #   target_link_libraries(app PRIVATE ThirdPartyBuild::sqlite3_static)
+#   # sqlite3 专属配置（静态库包、带 dll 路径的包配置）由 sqlite3 包自己提供，本脚本只做路由：
+#   #   find_package(SQLite3 CONFIG REQUIRED)        # 动态库，target 带 IMPORTED_IMPLIB + dll 路径
+#   #   find_package(SQLite3Static CONFIG REQUIRED)  # 静态库 → SQLite3::SQLite3Static
 #
 #   # 链了动态库（cjson 全是 dll；sqlite3 默认也是动态库）就需要部署运行时文件：
 #   third_party_build_deploy_runtime_libraries(app)      # 构建后把 dll 拷到 exe 同目录
@@ -33,12 +34,9 @@
 #        - MinGW / Linux / macOS 的 Debug 与 Release ABI 相同（Debug 只多 -g），可以退让；
 #   3. 把 <root>/googletest、<root>/cjson 与 <root>/sqlite3 加进 CMAKE_PREFIX_PATH，之后消费方用标准
 #      find_package 即可（cJSON 的导出文件在构建阶段已被改写成可重定位，见
-#      cmake/external_project/cjson_relocatable.cmake；sqlite3 不发 CMake 包配置，靠 CMake 自带的
-#      FindSQLite3 在前缀路径下找 include/sqlite3.h 与 lib/，所以 find_package 不能带 CONFIG）。
-#      sqlite3 的静态库输出名是 libsqlite3.lib / libsqlite3_static.a，不在 FindSQLite3 的
-#      find_library(NAMES sqlite3 sqlite) 候选里，因此默认命中动态库（导入库 sqlite3.lib /
-#      libsqlite3.dll.a / libsqlite3.so / libsqlite3.dylib）；要静态链接用本脚本导出的
-#      ThirdPartyBuild::sqlite3_static。
+#      cmake/external_project/cjson_relocatable.cmake）。sqlite3 的包配置由 sqlite3 包自己安装
+#      （lib/cmake/SQLite3/、lib/cmake/SQLite3Static/）：不加 CONFIG 时走 CMake 自带的 FindSQLite3，
+#      默认命中动态库的导入库；加 CONFIG 才拿到带 IMPORTED_IMPLIB + dll 路径的 target。
 #
 # 可覆盖的输入变量：
 #   THIRD_PARTY_BUILD_ROOT      包根目录（默认由本文件位置推断）
@@ -287,38 +285,11 @@ if (_third_party_build_prefix_paths)
     list(REMOVE_DUPLICATES CMAKE_PREFIX_PATH)
 endif()
 
-# sqlite3 的静态库不在 FindSQLite3 的按名搜索范围内（默认命中动态库），这里单独导出成
-# imported target，供需要静态链接的消费方使用：
-#   target_link_libraries(app PRIVATE ThirdPartyBuild::sqlite3_static)
-set(THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY "")
-if (EXISTS "${THIRD_PARTY_BUILD_ROOT}/sqlite3")
-    foreach(_third_party_build_candidate
-            "${THIRD_PARTY_BUILD_ROOT}/sqlite3/lib/libsqlite3.lib"
-            "${THIRD_PARTY_BUILD_ROOT}/sqlite3/lib/libsqlite3_static.a")
-        if (EXISTS "${_third_party_build_candidate}")
-            set(THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY "${_third_party_build_candidate}")
-        endif()
-    endforeach()
-endif()
-
-if (THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY AND NOT TARGET ThirdPartyBuild::sqlite3_static)
-    add_library(ThirdPartyBuild::sqlite3_static UNKNOWN IMPORTED)
-    set_target_properties(ThirdPartyBuild::sqlite3_static PROPERTIES
-        IMPORTED_LOCATION "${THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY}"
-        INTERFACE_INCLUDE_DIRECTORIES "${THIRD_PARTY_BUILD_ROOT}/sqlite3/include")
-    # 静态链接时 Linux/macOS 需要 dl 与 pthread；Windows 没有额外依赖。
-    if (UNIX)
-        find_package(Threads QUIET)
-        if (TARGET Threads::Threads)
-            set_property(TARGET ThirdPartyBuild::sqlite3_static APPEND PROPERTY
-                INTERFACE_LINK_LIBRARIES Threads::Threads)
-        endif()
-        if (CMAKE_DL_LIBS)
-            set_property(TARGET ThirdPartyBuild::sqlite3_static APPEND PROPERTY
-                INTERFACE_LINK_LIBRARIES ${CMAKE_DL_LIBS})
-        endif()
-    endif()
-endif()
+# 各包自己的 CMake 包配置跟着包目录一起发布，本脚本不复制、不改写它们：
+#   <preset>/cjson/lib/cmake/cJSON/、<preset>/googletest/lib/cmake/GTest/、
+#   <preset>/sqlite3/lib/cmake/SQLite3/ 与 SQLite3Static/。
+# 所以只需要把包目录加进 CMAKE_PREFIX_PATH，消费方 find_package 就能找到；
+# sqlite3 的静态库、dll 路径等信息都在它自己的包配置里，和本脚本无关。
 
 message(STATUS "ThirdPartyBuild: ${THIRD_PARTY_BUILD_ROOT}")
 

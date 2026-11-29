@@ -7,6 +7,47 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-11-29 包专属的 CMake 消费辅助跟着包发，不要塞进通用路由脚本
+
+**现象**
+- sqlite3 接入后，静态库的探测、`IMPORTED_LOCATION`、Linux 的 `dl`/`pthread` 都写在外层
+  `cmake/config/ThirdPartyBuildConfig.cmake` 里，导出一个 `ThirdPartyBuild::sqlite3_static`。
+  消费方一旦不 include 这个路由脚本（只想单独用 sqlite3、或自己拼 `CMAKE_PREFIX_PATH`），
+  静态接入和 dll 路径信息就全都没有了；路由脚本也开始积累单库知识。
+
+**根因**
+- 路由脚本的职责只有“挑预设 + 把包目录加进 `CMAKE_PREFIX_PATH`”。库名、静态/动态变体、
+  平台链接依赖都属于**包自己的知识**，放进通用脚本后既难复用，也和“每个包目录自成一体”的
+  打包方式冲突（cJSON/googletest 本来就是自带 `lib/cmake/<Package>/`）。
+
+**修复/规避**
+- 在 sqlite3 驱动工程里生成并安装两个包配置：`<pkg>/lib/cmake/SQLite3/SQLite3Config.cmake`
+  与 `<pkg>/lib/cmake/SQLite3Static/SQLite3StaticConfig.cmake`，前者用
+  `IMPORTED_IMPLIB` + `IMPORTED_LOCATION` 同时给出导入库和 dll（CONFIG 模式下
+  `$<TARGET_RUNTIME_DLLS>` 才可用），后者是 `STATIC IMPORTED` 并按平台补 `Threads::Threads`/
+  `${CMAKE_DL_LIBS}`；版本用 `write_basic_package_version_file()`，版本号从 `sqlite3.h` 解析。
+- 路由脚本删掉整段 sqlite3 静态库探测与 target 创建，只保留包清单与前缀追加；消费方直接
+  `find_package(SQLite3 CONFIG REQUIRED)` / `find_package(SQLite3Static CONFIG REQUIRED)`。
+- 不加 `CONFIG` 时 `find_package(SQLite3)` 仍走 CMake 自带的 `FindSQLite3` 模块（MODULE 优先），
+  所以两种模式都要在文档里写清，别让消费方以为 CONFIG 是唯一用法。
+
+**验证方式**
+- 驱动工程 `cmake --install` 后确认 `lib/cmake/SQLite3/{SQLite3Config,SQLite3ConfigVersion}.cmake`
+  与 `lib/cmake/SQLite3Static/*` 存在，`SQLite3ConfigVersion.cmake` 里 `PACKAGE_VERSION` 为 `3.54.1`。
+- 临时消费方**不 include 路由脚本**、只把 `<preset>/sqlite3` 放进 `CMAKE_PREFIX_PATH`：
+  `find_package(SQLite3Static CONFIG REQUIRED)` 链接成功且运行时不依赖 `sqlite3.dll`；
+  `find_package(SQLite3 CONFIG REQUIRED)` 链接成功且 `IMPORTED_LOCATION` 指向 `bin/sqlite3.dll`。
+- CI 的产物版本闸增加两个包配置文件的 existence 检查。
+
+**适用范围**
+- 任何“一个预设目录里同时提供多种变体/平台依赖”的包；cJSON 这类上游自带包配置的库不需要额外生成。
+- 不适用于需要把消费方路由逻辑（编译器→预设匹配）放进包内的场景，那部分仍属于路由脚本。
+
+**关联**
+- `cmake/external_project/sqlite3/CMakeLists.txt`、`cmake/external_project/sqlite3/SQLite3Config.cmake.in`、
+  `cmake/external_project/sqlite3/SQLite3StaticConfig.cmake.in`、`cmake/config/ThirdPartyBuildConfig.cmake`、
+  `.github/workflows/build-release.yml`。
+
 ## 2026-11-29 `FindSQLite3` 按文件名选库：想让谁当默认，就把 `sqlite3` 这个名字给谁
 
 **现象**
@@ -21,15 +62,19 @@
   找 `<prefix>/lib/lib{sqlite3,sqlite}.{lib,a,dll.a,dylib,so}`，完全不看库是静态还是导入库。
   因此“哪个变体叫 `sqlite3`，哪个就是默认”，而静态库的 `OUTPUT_NAME` 又必须换一个
   `find_library` 不会拼出来的名字，否则两者在同目录下同名。
-- Unix 上文件名自带 `lib` 前缀，`OUTPUT_NAME libsqlite3` 会变成 `liblibsqlite3.a`，所以改名策略要分平台。
+- Unix 上文件名自带 `lib` 前缀，`OUTPUT_NAME` 不能写带 `lib` 的名字（`libsqlite3` → `liblibsqlite3.a`）；
+  用 `sqlite3_static` 让各平台自然得到 `sqlite3_static.lib` / `libsqlite3_static.a`，不必分平台写分支。
 
 **修复/规避**
 - 驱动工程：动态库 `OUTPUT_NAME sqlite3`（MSVC 导入库 `sqlite3.lib`、MinGW `libsqlite3.dll.a`、
-  Unix `libsqlite3.so`/`libsqlite3.dylib`）；静态库 `OUTPUT_NAME` 条件化——
-  `if (MSVC) "libsqlite3"（→ libsqlite3.lib） else() "sqlite3_static"（→ libsqlite3_static.a）`。
-- 接入脚本 `ThirdPartyBuildConfig.cmake` 探测上述两个静态库路径，导出
-  `ThirdPartyBuild::sqlite3_static`（`IMPORTED_LOCATION` + `INTERFACE_INCLUDE_DIRECTORIES`，
-  Unix 下追加 `Threads::Threads` 与 `${CMAKE_DL_LIBS}`），静态接入不依赖 `find_library` 的命名运气。
+  Unix `libsqlite3.so`/`libsqlite3.dylib`）；静态库统一 `OUTPUT_NAME sqlite3_static`——
+  所有平台一条规则：MSVC 得到 `sqlite3_static.lib`，Unix 自带前缀得到 `libsqlite3_static.a`。
+  不要按平台分叉（`if(MSVC) libsqlite3 else() sqlite3_static`）：MSVC 上 `libsqlite3.lib` 的
+  `lib` 前缀与 Windows 命名惯例不符，也让文档/CI 要多记一个名字。
+- sqlite3 自己的 CMake 包配置跟着包一起安装（`lib/cmake/SQLite3/`、`lib/cmake/SQLite3Static/`），
+  不再由仓库外层的路由脚本 `ThirdPartyBuildConfig.cmake` 探测静态库并导出 target：
+  消费方不 include 路由脚本、只把 `<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH` 也能
+  `find_package(SQLite3Static CONFIG REQUIRED)`。路由脚本保持“只挑预设 + 追加前缀”的单一职责。
 - CI 加断言：MSVC/win_clang 预设上 `grep -aq "sqlite3.dll" lib/sqlite3.lib`——
   导入库是转发桩、含 dll 名；静态库是 .obj 集合、不含该字符串，被覆盖时立刻报错。
 - 同一个 amalgamation 编静态/动态/CLI 时另有两个坑：`WINDOWS_EXPORT_ALL_SYMBOLS ON` 让 MSVC/MinGW
@@ -38,19 +83,19 @@
 
 **验证方式**
 - MSVC（VS 2026 + CMake 4.3.0-rc1）编驱动工程：安装树为 `lib/sqlite3.lib`（67086B，导入库）、
-  `lib/libsqlite3.lib`（3336784B，静态）、`bin/sqlite3.dll`（1116672B）、`bin/sqlite3.exe`
+  `lib/sqlite3_static.lib`（3336784B，静态）、`bin/sqlite3.dll`（1116672B）、`bin/sqlite3.exe`
   （1439744B，`--version` 输出 `3.54.1 ... (64-bit)`）。
 - 临时消费方（VS 2026，`-DCMAKE_BUILD_TYPE=Release`）：`find_package(SQLite3)` 打印
   `Found SQLite3: .../sqlite3/lib/sqlite3.lib`；`app.exe` 10240B、`dumpbin /dependents` 含
   `sqlite3.dll`，`third_party_build_deploy_runtime_libraries()` 已把它拷到输出目录，运行输出
-  `sqlite 3.54.1 open=0`；链 `ThirdPartyBuild::sqlite3_static` 的 `app_static.exe` 1105920B、
-  依赖里没有 `sqlite3.dll`，同样输出 `3.54.1`。
+  `sqlite 3.54.1 open=0`；链 `SQLite3::SQLite3Static`（`find_package(SQLite3Static CONFIG)`）的
+  `app_static.exe` 依赖里没有 `sqlite3.dll`，同样输出 `3.54.1`。
 
 **适用范围**
 - MODULE 模式的 `FindSQLite3`（CMake ≥ 3.14 才有该模块）与“同一目录同时放静态库和导入库”的布局；
   CONFIG 模式的包配置（`IMPORTED_IMPLIB`+`IMPORTED_LOCATION`）不需要这套改名。
-- 命名规则是 Windows-first 的约定：`libsqlite3.lib` 在 MSVC 上才成立；其他平台用
-  `libsqlite3_static.a`，不要照抄成 `libsqlite3.a`（会与共享库/libtool 命名纠缠）。
+- 命名规则跨平台统一为“加 `_static` 后缀”：MSVC 得 `sqlite3_static.lib`、其他平台得
+  `libsqlite3_static.a`（不要照抄成 `libsqlite3.a`，会与共享库/libtool 命名纠缠）。
 
 **关联**
 - `cmake/external_project/sqlite3.cmake`、`cmake/external_project/sqlite3/CMakeLists.txt`、
@@ -196,10 +241,11 @@
 - amalgamation zip 解压出来是 `sqlite-amalgamation-<code>/` 单层目录，不是平铺的
   `sqlite3.c` → 驱动工程要用 `file(GLOB ... "${SQLITE3_SOURCE_DIR}/sqlite3.c"
   "${SQLITE3_SOURCE_DIR}/*/sqlite3.c")` 兼容两种布局；本地源码判据同理用 glob，不能用固定路径。
-- sqlite3 上游**不发 CMake 包配置**，只有头文件 + 库 → `find_package(SQLite3 CONFIG)` 永远失败，
-  必须走 MODULE 模式的 `FindSQLite3`（靠 `CMAKE_PREFIX_PATH` 找 `include/sqlite3.h` + `lib/`）；
-  且 `find_package` 必须在 include 接入脚本之后，否则前缀路径还没追加。
-- 没有 `sqlite3ConfigVersion.cmake` → `package.sh` 的 `read_package_version()`（读 `<pkg>/lib/cmake/<X>/`）
+- sqlite3 上游**不发 CMake 包配置**，只有头文件 + 库。因此 `find_package(SQLite3)` 默认走
+  MODULE 模式的 `FindSQLite3`（靠 `CMAKE_PREFIX_PATH` 找 `include/sqlite3.h` + `lib/`）；
+  我们后来自己在驱动工程里生成 `lib/cmake/SQLite3/`（以及静态库的 `SQLite3Static`），
+  加了 `CONFIG` 才用我们的包配置，不加 `CONFIG` 仍走模块 —— 二者行为不同，文档必须说清。
+- 没有 `sqlite3ConfigVersion.cmake` 时 `package.sh` 的 `read_package_version()`（读 `<pkg>/lib/cmake/<X>/`）
   不适用，只能从 `sqlite3.h` 的 `#define SQLITE_VERSION` 取版本；CI 的两个版本闸同理。
 - 头文件里的宏是**对齐格式**：`#define SQLITE_VERSION        "3.54.1"`（宏名与值之间有多个空格）。
   按 `#define SQLITE_VERSION "` 单空格写 `sed` 会一条都取不到 → 版本变成 `unknown`，
@@ -212,7 +258,9 @@
   离线或换版本时把 `sqlite3.c`/`sqlite3.h` 放进 `code/sqlite3/` 走本地源码分支，绕开下载校验。
 - 驱动工程用 `file(GLOB)` 找 `sqlite3.c`/`sqlite3.h`/`sqlite3ext.h`（含一层子目录），
   CONFIGURE/BUILD/INSTALL 命令全部显式写（上游无 CMake 工程，ExternalProject 不会自动生成）。
-- 消费方文档统一写 `find_package(SQLite3 REQUIRED)` + `SQLite3::SQLite3`，不写 `CONFIG`。
+- 消费方文档两条路都写清：`find_package(SQLite3 REQUIRED)`（CMake 自带模块，默认命中动态库）、
+  `find_package(SQLite3 CONFIG REQUIRED)`（我们的包配置，target 带 import lib + dll 路径）与
+  `find_package(SQLite3Static CONFIG REQUIRED)`（静态库）。
 - 版本一律从 `sqlite3.h` 读：`read_header_version()`（`package.sh`）与 CI 的
   `sed -n 's/^#[[:space:]]*define[[:space:]]\+SQLITE_VERSION[[:space:]]\+\"\([^"]*\)\".*/\1/p'`，
   两者用同一个模式，改一处就要同步另一处。

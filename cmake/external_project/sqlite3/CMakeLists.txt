@@ -4,18 +4,20 @@
 # （sqlite3.c + sqlite3.h + sqlite3ext.h）。cmake/external_project/sqlite3.cmake 在解压/确认
 # 源码之后，用
 #   cmake -S <本目录> -B <build> -DSQLITE3_SOURCE_DIR=<amalgamation 目录>
-# 调它，由这里负责用同一份 sqlite3.c 编出静态库、动态库和 sqlite3 命令行并安装。
+# 调它，由这里负责用同一份 sqlite3.c 编出静态库、动态库和 sqlite3 命令行并安装，
+# 同时生成 SQLite3 / SQLite3Static 两个 CMake 包配置（见文件末尾）。
 #
 # 产物（<install>/sqlite3）：
 #   include/sqlite3.h、include/sqlite3ext.h
 #   lib/sqlite3.lib|libsqlite3.dll.a|libsqlite3.so|libsqlite3.dylib  动态库导入库/共享库
 #   bin/sqlite3.dll                       Windows 动态库（Linux/macOS 为 lib/libsqlite3.so*、lib/libsqlite3.dylib）
-#   lib/libsqlite3.lib|libsqlite3_static.a  静态库（刻意让出 sqlite3 这个名字，默认不命中）
+#   lib/sqlite3_static.lib|libsqlite3_static.a  静态库（加 _static 后缀，FindSQLite3 不会命中）
 #   bin/sqlite3[.exe]                     命令行（静态链接，不依赖 dll）
-# 消费方式：根目录接入脚本已把 <pkg> 加进 CMAKE_PREFIX_PATH，消费方直接
-#   find_package(SQLite3 REQUIRED)      # CMake 自带 FindSQLite3（MODULE 模式），默认命中动态库
-#   target_link_libraries(app PRIVATE SQLite3::SQLite3)   # CMake < 4.3 用 SQLite::SQLite3
-# 要静态链接时用接入脚本导出的 ThirdPartyBuild::sqlite3_static。
+#   lib/cmake/SQLite3/、lib/cmake/SQLite3Static/  本包自带的 CMake 包配置
+# 消费方式：把 <preset>/sqlite3 加进 CMAKE_PREFIX_PATH 即可（不必 include 外层路由脚本）：
+#   find_package(SQLite3 CONFIG REQUIRED)        # 动态库，target 带 IMPORTED_IMPLIB + dll 路径
+#   find_package(SQLite3Static CONFIG REQUIRED)  # 静态库
+# 不加 CONFIG 时仍可用 CMake 自带的 FindSQLite3（MODULE 模式），默认命中动态库的导入库。
 cmake_minimum_required(VERSION 3.14)
 
 project(sqlite3 C)
@@ -61,16 +63,11 @@ target_compile_definitions(sqlite3 PRIVATE
     SQLITE_DQS=0)
 
 # 静态库要能被链进共享库/可执行文件，Linux/macOS 上必须带 PIC。
-# 输出名刻意避开 sqlite3：FindSQLite3 用 find_library(NAMES sqlite3 sqlite) 按文件名找库，
-# 默认应该命中动态库（导入库），静态库要带一个只有接入脚本才知道的名字。
-#   MSVC：静态 libsqlite3.lib（导入库仍叫 sqlite3.lib，find_library 不会搜 libsqlite3.lib）；
-#   其他平台：文件名自带 lib 前缀，故用 sqlite3_static → libsqlite3_static.a，
-#             也不会被 find_library(sqlite3) 命中。
-if (MSVC)
-    set(_sqlite3_static_output_name "libsqlite3")
-else()
-    set(_sqlite3_static_output_name "sqlite3_static")
-endif()
+# 输出名统一加 _static 后缀：FindSQLite3 用 find_library(NAMES sqlite3 sqlite) 按文件名找库，
+# 默认应该命中动态库（导入库），静态库带上只有接入脚本才知道的名字：
+#   MSVC → sqlite3_static.lib，其他平台文件名自带 lib 前缀 → libsqlite3_static.a；
+#   两者都不会被 find_library(sqlite3) 命中，且各平台规则一致。
+set(_sqlite3_static_output_name "sqlite3_static")
 set_target_properties(sqlite3 PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     OUTPUT_NAME ${_sqlite3_static_output_name})
@@ -89,7 +86,7 @@ set_target_properties(sqlite3_shared PROPERTIES
     OUTPUT_NAME sqlite3
     # 导入库保持默认名 sqlite3.lib（MSVC）/ libsqlite3.dll.a（MinGW），
     # 这样 find_package(SQLite3) 默认命中动态库（动态优先的既定选择）；
-    # 静态库已改名为 libsqlite3.lib / libsqlite3_static.a，不会与之冲突。
+    # 静态库输出名为 sqlite3_static.lib / libsqlite3_static.a，不会与之冲突。
     WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 # 命令行：官方 amalgamation 自带 shell.c，直接和静态库链成独立可执行文件（不依赖 dll）。
@@ -118,7 +115,7 @@ include(GNUInstallDirs)
 # 布局：
 #   lib/sqlite3.lib（MSVC 导入库）|libsqlite3.dll.a（MinGW）|libsqlite3.so*（ELF）|libsqlite3.dylib（Mach-O）
 #   bin/sqlite3.dll（Windows 动态库，按 target 类型自动落到 RUNTIME）
-#   lib/libsqlite3.lib（MSVC 静态库）|lib/libsqlite3_static.a（其他平台静态库）
+#   lib/sqlite3_static.lib（MSVC 静态库）|lib/libsqlite3_static.a（其他平台静态库）
 #   bin/sqlite3(.exe)（命令行）
 install(TARGETS ${_sqlite3_install_targets}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -132,3 +129,34 @@ if (EXISTS "${_sqlite3_src_dir}/sqlite3ext.h")
     list(APPEND _sqlite3_headers "${_sqlite3_src_dir}/sqlite3ext.h")
 endif()
 install(FILES ${_sqlite3_headers} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+# ---- CMake 包配置（sqlite3 特有的消费辅助，不放进仓库外层的路由脚本）----
+# 消费方可以完全不 include <preset>/cmake/ThirdPartyBuildConfig.cmake，只把自己的包目录加进
+# CMAKE_PREFIX_PATH，然后：
+#   find_package(SQLite3 CONFIG REQUIRED)         # 动态库（带导入库 + dll 路径）
+#   find_package(SQLite3Static CONFIG REQUIRED)   # 静态库
+# 版本号从 sqlite3.h 读取，避免包配置和实际源码版本脱节。
+file(STRINGS "${_sqlite3_h_file}" _sqlite3_version_line
+    REGEX "^#define[ \t]+SQLITE_VERSION[ \t]+\"[0-9.]+\"")
+if (NOT _sqlite3_version_line)
+    message(FATAL_ERROR "sqlite3: cannot read SQLITE_VERSION from [${_sqlite3_h_file}].")
+endif()
+string(REGEX MATCH "\"([0-9.]+)\"" _sqlite3_version_match "${_sqlite3_version_line}")
+set(SQLITE3_VERSION "${CMAKE_MATCH_1}")
+
+include(CMakePackageConfigHelpers)
+foreach(_sqlite3_package SQLite3 SQLite3Static)
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/${_sqlite3_package}Config.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/${_sqlite3_package}Config.cmake"
+        @ONLY)
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/${_sqlite3_package}ConfigVersion.cmake"
+        VERSION "${SQLITE3_VERSION}"
+        COMPATIBILITY AnyNewerVersion
+        ARCH_INDEPENDENT)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/${_sqlite3_package}Config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/${_sqlite3_package}ConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${_sqlite3_package}")
+endforeach()

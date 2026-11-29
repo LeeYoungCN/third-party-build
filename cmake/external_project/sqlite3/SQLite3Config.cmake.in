@@ -1,0 +1,70 @@
+# SQLite3 的 CMake 包配置（由本仓库的 sqlite3 驱动工程生成，不是上游发布物）。
+#
+# 用法：把本包目录（<preset>/sqlite3）加进 CMAKE_PREFIX_PATH，然后
+#   find_package(SQLite3 CONFIG REQUIRED)
+#   target_link_libraries(app PRIVATE SQLite3::SQLite3)
+#
+# 与 CMake 自带的 FindSQLite3（MODULE 模式）的区别：
+#   - 不加 CONFIG 时走 CMake 自带模块，得到的是“按文件名找到的库”，Windows 上是导入库，
+#     没有 dll 路径，$<TARGET_RUNTIME_DLLS> / RUNTIME_DEPENDENCIES 都拿不到 dll；
+#   - 加 CONFIG 走到这里，target 同时带 IMPORTED_IMPLIB（导入库）和 IMPORTED_LOCATION（dll），
+#     标准部署机制才生效。
+# 静态库不在本包里，用单独的 SQLite3Static 包（lib/cmake/SQLite3Static/）。
+
+get_filename_component(_sqlite3_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(_sqlite3_include_dir "${_sqlite3_prefix}/include")
+
+set(SQLite3_VERSION "@SQLITE3_VERSION@")
+set(SQLite3_INCLUDE_DIR "${_sqlite3_include_dir}")
+set(SQLite3_INCLUDE_DIRS "${_sqlite3_include_dir}")
+
+if (WIN32)
+    if (EXISTS "${_sqlite3_prefix}/lib/sqlite3.lib")
+        set(_sqlite3_implib "${_sqlite3_prefix}/lib/sqlite3.lib")
+    else()
+        set(_sqlite3_implib "${_sqlite3_prefix}/lib/libsqlite3.dll.a")
+    endif()
+    set(_sqlite3_dll "${_sqlite3_prefix}/bin/sqlite3.dll")
+    set(_sqlite3_library "${_sqlite3_implib}")
+else()
+    if (EXISTS "${_sqlite3_prefix}/lib/libsqlite3.dylib")
+        set(_sqlite3_shared "${_sqlite3_prefix}/lib/libsqlite3.dylib")
+    else()
+        file(GLOB _sqlite3_shared_candidates "${_sqlite3_prefix}/lib/libsqlite3.so*")
+        if (_sqlite3_shared_candidates)
+            list(GET _sqlite3_shared_candidates 0 _sqlite3_shared)
+        else()
+            set(_sqlite3_shared "")
+        endif()
+    endif()
+    set(_sqlite3_library "${_sqlite3_shared}")
+endif()
+set(SQLite3_LIBRARY "${_sqlite3_library}")
+set(SQLite3_LIBRARIES "${_sqlite3_library}")
+
+if (NOT TARGET SQLite3::SQLite3)
+    add_library(SQLite3::SQLite3 SHARED IMPORTED)
+    if (WIN32)
+        set_target_properties(SQLite3::SQLite3 PROPERTIES
+            IMPORTED_IMPLIB "${_sqlite3_implib}"
+            IMPORTED_LOCATION "${_sqlite3_dll}")
+    else()
+        set_target_properties(SQLite3::SQLite3 PROPERTIES
+            IMPORTED_LOCATION "${_sqlite3_shared}")
+    endif()
+    set_target_properties(SQLite3::SQLite3 PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${_sqlite3_include_dir}")
+endif()
+
+# CMake < 4.3 的 FindSQLite3 用的是 SQLite::SQLite3；本包同时提供一个同名接口 target，
+# 方便旧工程直接换过来（不依赖 import target 的 ALIAS 支持）。
+if (NOT TARGET SQLite::SQLite3)
+    add_library(SQLite::SQLite3 INTERFACE IMPORTED)
+    set_property(TARGET SQLite::SQLite3 PROPERTY
+        INTERFACE_LINK_LIBRARIES SQLite3::SQLite3)
+endif()
+
+include(FindPackageHandleStandardArgs)
+find_package_handle_standard_args(SQLite3
+    REQUIRED_VARS SQLite3_LIBRARY SQLite3_INCLUDE_DIR
+    VERSION_VAR SQLite3_VERSION)
