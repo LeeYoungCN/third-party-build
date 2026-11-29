@@ -127,8 +127,14 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256   # 校验
 - **不需要 MSVC 环境**：clang-cl 会自己定位 MSVC 的 `INCLUDE/LIB`（走注册表），所以 CI 里没有
   `vcvars`，也不 `source script/load_msvc_env.sh`（那个脚本只服务本地的 `msvc_*` 预设）。
 - **不进 CI**：`msvc_x64|x86_{debug,release}`（cl.exe + Ninja 必须先导入 vcvars）、
-  `win_clang_msvc_*` 与 `win_clang_mingw_*`（preset 里缓存了本机 `D:/Programs/LLVM_msvc/bin/clang.exe`），
+  `win_clang_msvc_*` 与 `win_clang_mingw_*`（依赖本机 clang/clang++ 与 MinGW sysroot），
   这三族仍在本地用 `script/load_msvc_env.sh` + `cmake --preset` 构建，产物同样用 `package.sh` 打包。
+  其中 `win_clang_*` 预设要求 `clang.exe` / `clang++.exe` **在 PATH 里**（toolchain 文件只写文件名，
+  不再缓存写死的安装路径）；MinGW 目标的预设还要求 `mingw64\bin`（gcc 与 sysroot）在 PATH 里：
+  ```bash
+  export PATH="/d/ProgramFiles/LLVM/bin:/d/ProgramFiles/msys2/mingw64/bin:$PATH"
+  cmake --preset win_clang_msvc_release && cmake --build --preset win_clang_msvc_release_build
+  ```
 
 发布流程：
 
@@ -159,7 +165,7 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.2.0` �
 | `msvc_x64_debug`、`msvc_x64_release`、`msvc_x86_debug`、`msvc_x86_release` | 是 | `msvc` 编译器族（`ilammy/msvc-dev-cmd` 导入 vcvars，`arch` 跟着 preset 走） |
 | `win_clang_cl_debug`、`win_clang_cl_release` | 是 | clang-cl（≥22，CI 里 `choco` 装 LLVM 22） |
 | `win_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release` | 是 | 各平台 release |
-| `win_clang_msvc_{debug,release}`、`win_clang_mingw_{debug,release}`、`win_mingw_debug`、其余 `*_debug` | 否 | 本地构建（前者 preset 里缓存了本机 clang 路径；后者非 MSVC ABI，不需要 debug 包） |
+| `win_clang_msvc_{debug,release}`、`win_clang_mingw_{debug,release}`、`win_mingw_debug`、其余 `*_debug` | 否 | 本地构建（`win_clang_*` 需要 PATH 里有 clang/clang++ 与 MinGW sysroot；后者非 MSVC ABI，不需要 debug 包） |
 
 非 MSVC ABI 的 debug 预设（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
 `linux_clang_debug`、`darwin_clang_debug`）**不再生成、也不再分发**：这些平台 Debug/Release ABI 相同，

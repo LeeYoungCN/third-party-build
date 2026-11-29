@@ -5,6 +5,60 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-11-29 CMake 的 `string(REGEX)` 不按行匹配：改 `.pc` 时用 `"^key=.*$"` 会吃掉整个文件
+
+**现象**
+- 给 `<cjson>/lib/pkgconfig/libcjson.pc` 做“去绝对路径”改写后，文件从 10 行变成 1 行，
+  只剩 `libdir=${pcfiledir}/..`，`Name/Version/Libs/Cflags` 全部消失，pkg-config 直接不可用。
+
+**根因**
+- 脚本里写的是 `string(REGEX REPLACE "^libdir=.*$" ...)`。CMake 的正则**不是按行**的：
+  `^` / `$` 只匹配整个字符串的首尾，而 `.` 会匹配换行符，于是 `^libdir=.*$` 命中整段内容，
+  整份文件被替换成一行。
+
+**修复/规避**
+- 行级替换要显式写出换行边界，并用 `[^\n]` 限制到行内：
+  `string(REGEX REPLACE "(^|\n)libdir=[^\n]*" "\\1libdir=\${pcfiledir}/.." _content "${_content}")`。
+- 替换串里的 `${pcfiledir}` / `${_IMPORT_PREFIX}` 必须用 `\$` 转义，否则本脚本先展开成空值。
+- 幂等判据要查“两条关键行都已就位”，而不是“文件里出现过 `pcfiledir` 这个词”——
+  半改坏的文件会因此被当成“已完成”跳过。
+
+**验证方式**
+- 改写后 `cat` 全文件确认结构完整（`grep -cE '^(libdir|includedir)=' = 2`，且 `Name:`/`Version:` 仍在）。
+- `grep -rlE '([A-Za-z]:/|/home/|/Users/)' release/*/cjson/lib/pkgconfig/*.pc` 必须无输出。
+- 把 cjson 目录复制到别处，用 `PKG_CONFIG_PATH=<新位置>/cjson/lib/pkgconfig pkg-config --variable=libdir libcjson`
+  应返回新位置的 `lib`（本机无 pkg-config，改用“无绝对路径”作为等价判据）。
+
+**适用范围**
+- 所有用 `string(REGEX REPLACE ...)` 处理多行文本（`.pc`、导出 `.cmake`、`.conf`、脚本）的 CMake 代码。
+- 不适用于单行字符串；也不改变 `file(READ)` 会保留换行符这一点。
+
+**关联**
+- 变更：`cmake/external_project/cjson_relocatable.cmake`（pkg-config 段）、`CHANGELOG.md`（1.2.0 修复）
+
+## 2026-11-29 CMake 包配置能重定位，不等于 pkg-config 文件也能
+
+**现象**
+- `find_package(cJSON CONFIG)` 在搬家后正常，但 `pkg-config --cflags libcjson` 仍返回构建机路径
+  （本地 `E:/code/third_lib/...`、CI 产物 `D:/a/third_lib/...`）。
+
+**根因**
+- cJSON 上游用 `CMAKE_INSTALL_FULL_LIBDIR` / `CMAKE_INSTALL_FULL_INCLUDEDIR` 生成 `.pc`，
+  与它生成 `export(TARGETS)` 时同样写绝对路径；之前只修了 CMake 导出，没管 `.pc`。
+
+**修复/规避**
+- 在 `cjson_relocatable.cmake` 里一并把 `.pc` 的 `prefix` / `libdir` / `includedir` 改成
+  `${pcfiledir}` 相对形式（`.pc` 位于 `<pkg>/lib/pkgconfig/`，故 `libdir=${pcfiledir}/..`）。
+
+**验证方式**
+- 见上一条（文件里无绝对路径、搬目录后解析结果随位置变化）。
+
+**适用范围**
+- 会同时生成 CMake 包配置与 `.pc` 的三方库；只生成其中一种的库按需处理。
+
+**关联**
+- 变更：`cmake/external_project/cjson_relocatable.cmake`
+
 ## 2026-11-29 分发物的版本要随产物走，但只保留一个源（`CMakeLists.txt`）
 
 **现象**

@@ -75,10 +75,7 @@
             "name": "win_clang_base",
             "hidden": true,
             "inherits": "windows_base",
-            "cacheVariables": {
-                "CMAKE_C_COMPILER": "D:/Programs/LLVM_msvc/bin/clang.exe",
-                "CMAKE_CXX_COMPILER": "D:/Programs/LLVM_msvc/bin/clang++.exe"
-            }
+            "description": "clang/clang++ 必须先在 PATH 里（toolchain 只写文件名，不写死安装路径）"
         },
         {
             "name": "win_clang_cl_base",

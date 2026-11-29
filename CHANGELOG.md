@@ -43,7 +43,10 @@ CI 会校验 tag 与版本号一致。
 - `script/package.sh` 生成 `out/pkg/<包名>.manifest.json`：`ThirdPartyBuild_version`、`git_commit`、
   各三方包版本（读 `<Pkg>ConfigVersion.cmake`）、`archive.sha256`、`library_files` 逐文件 SHA256。
 - CI：`Verify manifest against pins` 复核压缩包里实际的包版本与 `GTEST_GIT_TAG`/`CJSON_GIT_TAG`
-  一致；Release 附件增加汇总的 `SHA256SUMS.txt`。
+  一致；Release 附件增加汇总的 `SHA256SUMS.txt`，并新增 `Verify release assets` 闸
+  （每个压缩包必须带同名 `.sha256` 与 `.manifest.json`，且 `dist/` 下每个文件都要出现在 `SHA256SUMS.txt` 里）。
+- CI 的 `Upload to GitHub Release` 增加手写正文：升级注意（改名、接入方式、产物不再进 git）与附件说明
+  （自动生成的 commit 列表在正文之后）。
 
 ### 修复
 
@@ -51,6 +54,17 @@ CI 会校验 tag 与版本号一致。
   `cjson-release.cmake`（`IMPORTED_IMPLIB`/`IMPORTED_LOCATION`/`_cmake_import_check_files_for_cjson`）
   与 `cJSONConfig.cmake`（`CJSON_INCLUDE_DIRS`）里的绝对路径，换目录后 `find_package(cJSON CONFIG)`
   仍会指向构建机路径；现在扫全部 `*.cmake`，并把重复的 `_IMPORT_PREFIX` 推导块合并成一个（幂等）。
+- 同一脚本现在还改写 `<cjson>/lib/pkgconfig/libcjson.pc`：`libdir` / `includedir` 改成
+  `${pcfiledir}` 相对路径，pkg-config 接入方也不会拿到构建机路径（此前 CI 产物里写的是
+  `D:/a/third_lib/...`，本地是 `E:/code/...`）。
+  注意这里踩过一个坑：CMake 的 `string(REGEX)` **不按行匹配**，`. ` 会跨行，`"^libdir=.*$"` 会把整个
+  文件替换成一行；正确写法是 `"(^|\n)libdir=[^\n]*"`。
+- `release/` 下 11 个预设里的 gmock 残留（`include/gmock/**`、`gmock.lib`、`gmock_main.lib`、
+  `gmock*.pc`，各 20 个文件）已清理；googletest 自 1.18.0 起统一 `BUILD_GMOCK=OFF`，不再生成。
+- `win_clang_*` 预设不再写死 `D:/Programs/LLVM_msvc/bin/clang*.exe`（该路径多数机器不存在），
+  改为使用 `PATH` 里的 `clang.exe` / `clang++.exe`（与 toolchain 文件里的写法一致）。
+- `release/` 里 `win_clang_msvc_debug`、`win_clang_msvc_release`、`win_clang_mingw_release` 三个预设
+  重建到 googletest 1.18.0 / cJSON 1.7.19（此前仍是 1.12.1 / 1.7.15）。
 
 ## [1.1.0] - 2026-11-28
 

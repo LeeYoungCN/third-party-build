@@ -288,6 +288,36 @@ jobs:
           rm -f files.txt
           cat SHA256SUMS.txt
 
+      # 附件完整性闸：每个压缩包必须带同名 .sha256 与 .manifest.json，
+      # 且 dist/ 下每个文件都要出现在 SHA256SUMS.txt 里。
+      # 缺一个就失败——否则 Release 会静默少东西，下游拿到半套附件。
+      - name: Verify release assets
+        shell: bash
+        run: |
+          set -eo pipefail
+          cd dist
+          shopt -s nullglob
+          archives=( *.zip *.tar.gz )
+          if [ ${#archives[@]} -eq 0 ]; then
+            echo "::error::no package archive found in dist"
+            exit 1
+          fi
+          missing=0
+          for archive in "${archives[@]}"; do
+            base="${archive%.zip}"
+            base="${base%.tar.gz}"
+            [ -f "${archive}.sha256" ] || { echo "::error::missing ${archive}.sha256"; missing=1; }
+            [ -f "${base}.manifest.json" ] || { echo "::error::missing ${base}.manifest.json"; missing=1; }
+          done
+          while IFS= read -r file; do
+            if ! grep -qE "[ ]${file//./\\.}\$" SHA256SUMS.txt; then
+              echo "::error::${file} is not listed in SHA256SUMS.txt"
+              missing=1
+            fi
+          done < <(find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | LC_ALL=C sort)
+          echo "packages: ${#archives[@]}"
+          exit "${missing}"
+
       # 重发同一个 tag（挪 tag 后重推）时，旧 Release 的附件是旧代码构建的。
       # action-gh-release 只按文件名覆盖/追加，不会删除多余附件，所以先整个删掉再重建，
       # 让 “重新跑一遍 tag” 的结果只取决于本次构建（可重复、不会残留旧文件）。
@@ -311,3 +341,21 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+          # 手写“升级注意”放在正文开头，GitHub 会把自动生成的 commit 列表追加在后面。
+          body: |
+            ## 升级注意
+
+            - **工程与变量改名（破坏性）**：`project(ThirdParty)` → `project(ThirdPartyBuild)`，
+              变量族 `THIRD_LIB_*` → `THIRD_PARTY_BUILD_*`。消费方若用 `THIRD_LIB_ROOT`，
+              请改成 `THIRD_PARTY_BUILD_ROOT`（旧变量不再读取）。
+            - **接入脚本改名（破坏性）**：改成
+              `include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")`
+              （旧的 `third_lib.cmake` / `ThirdLibConfig.cmake` 不再提供）。
+            - **预编译产物不再进 git**：`release/` 已加到 `.gitignore`，请从下面的附件获取压缩包，
+              或用 `cmake --preset <preset>` 本地构建。
+
+            ## 附件说明
+
+            每个预设一份 `third_party_build-<preset>-<tag>.zip`（Windows）或 `.tar.gz`（Linux/macOS），
+            附 `.sha256` 与 `.manifest.json`（三方包版本 + 每个库文件的 SHA256）；
+            `SHA256SUMS.txt` 覆盖全部附件。解压后顶层即有 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md`。

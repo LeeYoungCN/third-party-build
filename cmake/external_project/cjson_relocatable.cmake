@@ -18,6 +18,9 @@
 #   .../cjson/lib/cmake/cJSON/cjson.cmake → lib/cmake/cJSON → lib/cmake → lib → <cjson>
 #
 # 改写是幂等的：文件里既没有绝对前缀、也不再引用旧前缀时直接跳过。
+#
+# 除了 CMake 包配置，还会改写 <cjson>/lib/pkgconfig/*.pc 里的 prefix/libdir/includedir，
+# 改成基于 ${pcfiledir} 的相对路径（pkg-config 接入的消费方也不会拿到构建机路径）。
 
 if (NOT CJSON_INSTALL_DIR)
     message(FATAL_ERROR "cjson_relocatable: -DCJSON_INSTALL_DIR=<prefix>/cjson is required")
@@ -98,3 +101,36 @@ foreach(_cjson_config_file IN LISTS _cjson_config_files)
 endforeach()
 
 message(STATUS "cjson_relocatable: ${_cjson_patched_count} file(s) patched under [${_cjson_config_dir}]")
+
+# ---------------------------------------------------------------------------
+# pkg-config 文件同样写死了构建机绝对路径（上游 CMakeLists 用 CMAKE_INSTALL_FULL_LIBDIR /
+# FULL_INCLUDEDIR 生成 libcjson.pc），换成另一台机器/目录后 pkg-config 拿到的仍是旧路径。
+# 这里改成基于 ${pcfiledir} 的相对写法：<cjson>/lib/pkgconfig/libcjson.pc
+#   prefix      = ${pcfiledir}/../..
+#   libdir      = ${pcfiledir}/..
+#   includedir  = ${pcfiledir}/../../include
+#
+# 注意：CMake 的 REGEX 不是按行匹配的，`.` 会跨行，所以锚点必须写成 "(^|\n)key=[^\n]*"，
+#       否则 "^libdir=.*$" 会把整个文件吃掉，只剩一行。
+# 幂等：libdir 与 includedir 都已经是 ${pcfiledir} 形式时跳过。
+set(_cjson_pc_dir "${_cjson_dir}/lib/pkgconfig")
+if (IS_DIRECTORY "${_cjson_pc_dir}")
+    file(GLOB _cjson_pc_files "${_cjson_pc_dir}/*.pc")
+    set(_cjson_pc_patched 0)
+    foreach(_cjson_pc_file IN LISTS _cjson_pc_files)
+        file(READ "${_cjson_pc_file}" _pc_content)
+        if (_pc_content MATCHES "(^|\n)libdir=\\$\\{pcfiledir\\}/" AND _pc_content MATCHES "(^|\n)includedir=\\$\\{pcfiledir\\}/")
+            message(STATUS "cjson_relocatable: [${_cjson_pc_file}] already relocatable, skip")
+            continue()
+        endif()
+
+        # ${pcfiledir} 要作为字面量写进 .pc，故用 \$ 转义。
+        string(REGEX REPLACE "(^|\n)prefix=[^\n]*" "\\1prefix=\${pcfiledir}/../.." _pc_content "${_pc_content}")
+        string(REGEX REPLACE "(^|\n)libdir=[^\n]*" "\\1libdir=\${pcfiledir}/.." _pc_content "${_pc_content}")
+        string(REGEX REPLACE "(^|\n)includedir=[^\n]*" "\\1includedir=\${pcfiledir}/../../include" _pc_content "${_pc_content}")
+        file(WRITE "${_cjson_pc_file}" "${_pc_content}")
+        math(EXPR _cjson_pc_patched "${_cjson_pc_patched} + 1")
+        message(STATUS "cjson_relocatable: patched [${_cjson_pc_file}]")
+    endforeach()
+    message(STATUS "cjson_relocatable: ${_cjson_pc_patched} pkg-config file(s) patched under [${_cjson_pc_dir}]")
+endif()

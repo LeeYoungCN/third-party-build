@@ -360,8 +360,14 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256
 - **clang-cl 为什么不需要 vcvars**：它会自己按 registry 找 MSVC 的 `INCLUDE/LIB`；
   `msvc_*`（cl.exe + Ninja）不行，必须显式导入；
 - **不进 CI**：`msvc_x86_{debug,release}`、`win_clang_msvc_*`、`win_clang_mingw_*`
-  （后两者 preset 里缓存了本机 `D:/Programs/LLVM_msvc/bin/clang.exe`），本地用
-  `load_msvc_env.sh` + `cmake --preset` 构建后 `package.sh` 打包。
+  （后两者要求 PATH 里有 `clang.exe` / `clang++`，MinGW 目标还要求 `mingw64\bin` 提供 gcc 与 sysroot），
+  本地用 `load_msvc_env.sh` + `cmake --preset` 构建后 `package.sh` 打包：
+
+  ```bash
+  export PATH="/d/ProgramFiles/LLVM/bin:/d/ProgramFiles/msys2/mingw64/bin:$PATH"
+  cmake --preset win_clang_msvc_release
+  cmake --build --preset win_clang_msvc_release_build
+  ```
 - **产物版本闸**：每个构建 job 在 install 后校验 `GTestConfigVersion.cmake` /
   `cJSONConfigVersion.cmake` 的 `PACKAGE_VERSION` 与 `cmake/external_project/*.cmake`
   的 pin 一致；打包后再跑 `Verify manifest against pins`，直接复核 manifest 里记录的版本，
