@@ -1,4 +1,4 @@
-# third_lib_router.cmake —— 消费方一键接入脚本（只做"路由"）
+# ThirdLibConfig.cmake —— 消费方一键接入脚本（只做"路由"）
 #
 # 只有一份，放在多预设父目录（release/cmake/ 或 third_party/cmake/），打包时也会打进压缩包顶层。
 # 它只做一件事：**根据消费方自己的编译器与构建类型，选出对应的预设目录，并把该目录下各包的
@@ -7,7 +7,7 @@
 #
 #   # 指到放多个预设的目录（也可以直接指某个预设目录 / 解压后的包根目录）
 #   set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party")
-#   include("${THIRD_LIB_ROOT}/cmake/third_lib_router.cmake")
+#   include("${THIRD_LIB_ROOT}/cmake/ThirdLibConfig.cmake")
 #
 #   find_package(GTest CONFIG REQUIRED)        # → GTest::gtest / GTest::gtest_main
 #   find_package(cJSON CONFIG REQUIRED)        # → cjson
@@ -32,14 +32,25 @@
 #   THIRD_LIB_PRESET    强制指定预设名（多预设目录下默认按编译器/构建类型推断）
 #
 # 输出变量：
+#   ThirdLib_VERSION            third_lib 的版本号（生成时从 CMakeLists.txt 的 THIRD_LIB_VERSION 填入）
+#   THIRD_LIB_VERSION           同上（兼容写法）
 #   THIRD_LIB_ROOT              选中的预设目录（多预设时已拼上预设名）
 #   THIRD_LIB_PRESET            选中的预设名
 #   THIRD_LIB_AVAILABLE_PACKAGES 该预设目录下实际存在的包：cjson / googletest
 
 include_guard(GLOBAL)
 
-########## 预设推断 ##########
+## 版本号（生成时替换，勿手改）##
+# 唯一源是 CMakeLists.txt 的 set(THIRD_LIB_VERSION "x.y.z")。
+# script/refresh_config_file.sh 与 script/package.sh 在生成/打包时把占位符替换成实际值；
+# 直接用源码目录里的这份 include 时占位符未替换，版本退回 "unknown"。
+set(ThirdLib_VERSION "@THIRD_LIB_VERSION@")
+if (ThirdLib_VERSION MATCHES "^@")
+    set(ThirdLib_VERSION "unknown")
+endif()
+set(THIRD_LIB_VERSION "${ThirdLib_VERSION}")
 
+########## 预设推断 ##########
 # 按消费方的编译器/生成器猜预设族（与 CMakePresets.json 的命名保持一致）。
 function(_third_lib_preset_family out_var)
     if (WIN32)

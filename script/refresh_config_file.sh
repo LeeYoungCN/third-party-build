@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 把 cmake/config/*.cmake 同步到交付目录，供消费方 include。
 #
-# 只维护"一份"接入脚本：release/cmake/third_lib_router.cmake。
-#   - 消费方 set(THIRD_LIB_ROOT <third_party>) 后 include("${THIRD_LIB_ROOT}/cmake/third_lib_router.cmake")，
+# 只维护"一份"接入脚本：release/cmake/ThirdLibConfig.cmake。
+#   - 消费方 set(THIRD_LIB_ROOT <third_party>) 后 include("${THIRD_LIB_ROOT}/cmake/ThirdLibConfig.cmake")，
 #     由脚本按消费方编译器 + 构建类型挑 <third_party>/<preset>；
 #   - release/<preset>/cmake/ 不再生成（每预设的包配置由各库自带，不再是 third_lib 的职责）；
 #     压缩包里那份由 script/package.sh 打包时注入，保证解压后自足。
@@ -24,6 +24,11 @@ INSTALL_ROOT_DIR="${ROOT_DIR}/release"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/common_func.sh"
 
+# 从 CMakeLists.txt 读 THIRD_LIB_VERSION（唯一源），用于替换接入脚本里的版本占位符
+function read_third_lib_version() {
+    sed -n 's/^set(THIRD_LIB_VERSION "\([^"]*\)".*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -1
+}
+
 function refresh_config_file() {
     if [ ! -d "${CONFIG_FILE_DIR}" ]; then
         print_log "Config dir [${CONFIG_FILE_DIR}] not exist." error
@@ -32,6 +37,13 @@ function refresh_config_file() {
 
     if [ ! -d "${INSTALL_ROOT_DIR}" ]; then
         print_log "Install root dir [${INSTALL_ROOT_DIR}] not exist." error
+        return 1
+    fi
+
+    local third_lib_version
+    third_lib_version="$(read_third_lib_version)"
+    if [ -z "${third_lib_version}" ]; then
+        print_log "Read THIRD_LIB_VERSION from [${ROOT_DIR}/CMakeLists.txt] failed." error
         return 1
     fi
 
@@ -52,7 +64,8 @@ function refresh_config_file() {
     local updated=0
     local config_file_name
     for config_file_name in "${config_file_list[@]}"; do
-        if ! cp "${CONFIG_FILE_DIR}/${config_file_name}" "${multi_preset_dir}/${config_file_name}"; then
+        if ! sed "s|@THIRD_LIB_VERSION@|${third_lib_version}|g" \
+            "${CONFIG_FILE_DIR}/${config_file_name}" >"${multi_preset_dir}/${config_file_name}"; then
             print_log "Copy [${config_file_name}] to [${multi_preset_dir}] failed." error
             return 1
         fi
@@ -77,7 +90,7 @@ function refresh_config_file() {
         fi
     done
 
-    print_log "Refresh [${multi_preset_dir}] success, ${updated} file(s)." info
+    print_log "Refresh [${multi_preset_dir}] success, ${updated} file(s), third_lib ${third_lib_version}." info
 
     # 旧的"每预设一份接入脚本"：删掉，避免两份逻辑并存（预设目录只该有各库自带的包配置）
     local preset_dir

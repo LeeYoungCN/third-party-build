@@ -12,13 +12,20 @@ CI 会校验 tag 与版本号一致。
 - **`release/` 迁出版本库**：`.gitignore` 忽略整个 `release/`，CI 的 `publish` job 与
   “回写 release/”机制整体删除（连同上安装树的 artifact）。产物只从 Release 附件
   （压缩包 + `.sha256` + `.manifest.json` + `SHA256SUMS.txt`）或本地构建获得。
-- `script/package.sh`：接入脚本来源优先 `release/cmake/third_lib_router.cmake`，缺失时回退
-  `cmake/config/third_lib_router.cmake`（CI 上不跑 refresh 也能打出自足的包）。
-- **接入脚本改名**：`third_lib.cmake` → **`third_lib_router.cmake`**（它只负责挑预设 + 把包目录
-  塞进 `CMAKE_PREFIX_PATH`，与仓库同名的命名有歧义）。不保留旧名字的兼容文件，消费方需要把
-  `include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")` 改成 `.../cmake/third_lib_router.cmake`。
+- `script/package.sh`：接入脚本来源优先 `release/cmake/ThirdLibConfig.cmake`，缺失时回退
+  `cmake/config/ThirdLibConfig.cmake`（CI 上不跑 refresh 也能打出自足的包）。
+- **接入脚本改名**：`third_lib.cmake` → **`ThirdLibConfig.cmake`**（按 CMake 包配置文件的命名惯例
+  取名；它只负责挑预设 + 把包目录塞进 `CMAKE_PREFIX_PATH`，叫 `third_lib.cmake` 与仓库同名、有歧义）。
+  不保留旧名字的兼容文件，消费方需要把 `include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")`
+  改成 `.../cmake/ThirdLibConfig.cmake`。
 
 ### 新增
+
+- 接入脚本暴露 third_lib 自身版本：`ThirdLib_VERSION`（同时给出兼容写法 `THIRD_LIB_VERSION`）。
+  版本号在**生成时**由 `script/refresh_config_file.sh` / `script/package.sh` 从 `CMakeLists.txt` 的
+  `THIRD_LIB_VERSION` 替换进 `@THIRD_LIB_VERSION@` 占位符，唯一源仍是 `CMakeLists.txt`，不手改脚本。
+  消费方可以据此做版本闸：`if (ThirdLib_VERSION VERSION_LESS "1.2") message(FATAL_ERROR ...) endif()`。
+  三方包自身版本仍由各包自带的 `<Pkg>ConfigVersion.cmake` 提供，不在接入脚本里重复。
 
 - `script/package.sh` 生成 `out/pkg/<包名>.manifest.json`：`third_lib_version`、`git_commit`、
   各三方包版本（读 `<Pkg>ConfigVersion.cmake`）、`archive.sha256`、`library_files` 逐文件 SHA256。
@@ -34,19 +41,19 @@ CI 会校验 tag 与版本号一致。
 
 ## [1.1.0] - 2026-11-28
 
-`third_lib_router.cmake` 收敛为**纯路由**：只挑预设、只把各包的 CMake 包配置目录加进
+`ThirdLibConfig.cmake` 收敛为**纯路由**：只挑预设、只把各包的 CMake 包配置目录加进
 `CMAKE_PREFIX_PATH`；消费方一律用标准 `find_package`，不再有自研 imported target。
 
 ### 变更
 
-- `cmake/config/third_lib_router.cmake`：删除 `third_lib_add_package()` / `third_lib_add_packages()` /
+- `cmake/config/ThirdLibConfig.cmake`：删除 `third_lib_add_package()` / `third_lib_add_packages()` /
   `THIRD_LIB_AUTOLOAD`，删除 `third_lib::cjson`、`third_lib::gtest(_main)` 与 `CJSON_*`/`GTEST_*`
   兼容变量；保留预设路由（含 MSVC ABI 护栏）与 `third_lib: <path>` 一行日志，新增把
   `<preset>/googletest`、`<preset>/cjson` 追加进 `CMAKE_PREFIX_PATH`。
 - 消费方改用 `find_package(cJSON CONFIG)` → `cjson`、`find_package(GTest CONFIG)` →
   `GTest::gtest` / `GTest::gtest_main`（两个库自带包配置）。
 - 删除 `cmake/config/cjson.cmake` 兼容片段；消费端接入脚本只保留一份
-  `release/cmake/third_lib_router.cmake`，`release/<preset>/cmake/` 整个不再生成（打包时由
+  `release/cmake/ThirdLibConfig.cmake`，`release/<preset>/cmake/` 整个不再生成（打包时由
   `script/package.sh` 注入到压缩包顶层），`script/refresh_config_file.sh` 只维护这一份并清理旧副本。
 
 ### 新增
@@ -71,7 +78,7 @@ CI 会校验 tag 与版本号一致。
   `installDir`=`release/<preset>`；`<preset>_build` 一次完成 `all` + `install`。
 - `script/cmake_tools.sh`：`--configure / --build / --install / --clean / --list`，读
   `out/build/<preset>/third_lib_build.conf`，`--clean` 默认只清构建目录。
-- `cmake/config/third_lib_router.cmake`：消费方 `include()` 一行接入；按**消费方编译器 + 构建类型**自动挑预设
+- `cmake/config/ThirdLibConfig.cmake`：消费方 `include()` 一行接入；按**消费方编译器 + 构建类型**自动挑预设
   （不要求消费方有 `CMAKE_PRESET`），`THIRD_LIB_PRESET` 可钉死；提供 `third_lib::cjson`、
   `GTest::gtest`/`third_lib::gtest` 等 imported target。
 - `script/package.sh`：把 `release/<preset>` 打成 `out/pkg/third_lib-<preset>-v<版本>.zip|.tar.gz`
