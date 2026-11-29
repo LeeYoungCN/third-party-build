@@ -79,12 +79,18 @@ cmake --build --preset msvc_x64_debug_build   # 构建（targets 只有 all；�
 - 安装前缀由 preset 的 `installDir` 决定，固定为 `release/<preset>`，无需手动传 `-DCMAKE_INSTALL_PREFIX`。
 - 顶层没有 install 规则（每个三方仓在自己的 ExternalProject 步骤里安装），所以 build preset 只列 `all`：
   Makefile 生成器（macOS/Linux）在没有 install 规则时不会生成 `install` 目标。
-- 构建缓存、ExternalProject 工作目录都在 `out/`（已 gitignore），并且按生命周期分两层：
-  - `out/build/<preset>`：本工程自己的构建目录，改父 `CMakeLists.txt`/`cmake/**` 就要重配；
-  - `out/external/<preset>/<repo>/{build,prefix,stamp}`：三方仓的 BINARY_DIR、PREFIX、步骤标记，
-    只有改 `GIT_TAG`/`CMAKE_ARGS` 或删 stamp 才重建。`build/prefix/stamp` 必须同生共死
-    （只删 build 而留 stamp，ExternalProject 会认为步骤已完成然后在空目录里失败）；
-  - `out/pkg`：打包输出。
+- 生成物按“删除代价”分三层（都在 `.gitignore` 里），不要混着删：
+  - **缓存层 `out/`**：随时可删，删了只损失时间。
+    - `out/build/<preset>`：本工程自己的构建目录，改父 `CMakeLists.txt`/`cmake/**` 就要重配；
+    - `out/external/<preset>/<repo>/{build,prefix,stamp}`：三方仓的 BINARY_DIR、PREFIX、步骤标记，
+      删了要重新 configure + 编译（有本地源码时不重新下载）。`build/prefix/stamp` 必须同生共死
+      （只删 build 而留 stamp，ExternalProject 会认为步骤已完成然后在空目录里失败）；
+    - `out/pkg`：打包输出。
+  - **产物层 `release/<preset>/`**：可重建，但别顺手删。它是交付物、也是对外路径契约：
+    origin 的 `third_party` junction 指向它，`script/package.sh` 和 CI 都从这里取产物，
+    `release/cmake/` 是消费方接入脚本的唯一一份。只有 `--clean=install/all` 会删它（带 warning）。
+  - **源码输入层 `code/<repo>/`**：本地源码/手改过的工作副本，删了要重新 clone 或解压，
+    网络差时很痛，所以故意放在仓库根、不放进 `out/`。
 - 只要构建某个三方库：`cmake --build --preset <p>_build --target cjson`（target 名即仓库名）。
 
 ### 方式 B：用脚本
@@ -607,11 +613,11 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | `script/refresh_config_file.sh` | 在 `release/cmake/` 维护唯一一份接入脚本，并清理旧的每预设副本 |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量（CI 用 clang-cl，不需要） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；仅网络类错误自动重试 |
-| `release/<preset>/` | 交付产物（**不进 git**）：`cjson/`、`googletest/`、`sqlite3/` |
-| `out/build/<preset>/` | 本工程自己的构建目录（**不进 git**） |
-| `out/external/<preset>/<repo>/{build,prefix,stamp}/` | 三方仓中间状态（**不进 git**）；build/prefix/stamp 必须一起删，`--clean=external` 就是删这个目录 |
-| `out/pkg/` | 打包输出（**不进 git**） |
-| `code/<repo>/` | 三方仓源码（**不进 git**）：本地源码优先，否则 clone；sqlite3 是解压后的 amalgamation |
+| `release/<preset>/` | **产物层**（**不进 git**）：交付产物 `cjson/`、`googletest/`、`sqlite3/`；origin junction、打包、CI 都指这里 |
+| `out/build/<preset>/` | **缓存层**（**不进 git**）：本工程自己的构建目录 |
+| `out/external/<preset>/<repo>/{build,prefix,stamp}/` | **缓存层**（**不进 git**）：三方仓中间状态；build/prefix/stamp 必须一起删，`--clean=external` 就是删这个目录 |
+| `out/pkg/` | **缓存层**（**不进 git**）：打包输出 |
+| `code/<repo>/` | **源码输入层**（**不进 git**）：本地源码优先，否则 clone；sqlite3 是解压后的 amalgamation；删了要重新下载 |
 | `release/cmake/` | 唯一一份接入脚本：消费方 `set(THIRD_PARTY_BUILD_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |
 | `README.md` | 项目概览、目录结构与接入说明 |
