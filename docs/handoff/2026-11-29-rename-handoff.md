@@ -4,6 +4,9 @@
 用途：本会话的工作目录即将从 `E:\code\third_lib` 改名为 `E:\code\third-party-build`，
 会话会断。本文档记录**迁移要做的动作**、**未完成事项**和**恢复工作的入口**。
 
+> **2026-11-29 15:45 复核：第 3 节三项已全部完成**，不再是待办清单。
+> 复核依据：`git ls-remote`、GitHub Release/Actions API、`E:\code\origin\CMakeLists.txt` 实读。
+
 ---
 
 ## 1. 现状（迁移前）
@@ -48,25 +51,33 @@ cmake --preset msvc_x64_release  # 重新生成 out/（需先 source script/load
 
 ---
 
-## 3. 未完成事项（迁移后继续做）
+## 3. 收尾事项（**已全部完成**，2026-11-29 复核）
 
-1. **推送 master**（远端已改名，本地 ahead 1）：
-   ```bash
-   git fetch origin && git push origin master
-   ```
-2. **发 v1.2.0**：
-   ```bash
-   git tag v1.2.0 && git push origin v1.2.0
-   ```
-   预期 CI：10 个预设矩阵 → Release 附件为 10 个包 + 各自 `.sha256`/`.manifest.json` + `SHA256SUMS.txt`，
-   `Verify release assets` 打印 `packages: 10`。
-3. **origin 侧接入路径待改**（未经明确许可不要动 origin 仓）：
-   `E:\code\origin\CMakeLists.txt` 目前 include 的是旧名 `cmake/third_lib.cmake`，
-   现应改为：
+1. ✅ **master 已推送**：本地 `0ebf184 docs: 补仓库改名交接说明`，
+   远端 `refs/heads/master` = `0ebf184c1f02445a3cd505ab5cef9fe5428e5546`，`ahead 0`。
+   （注：迁移时记录的是 `313f5ab` ahead 1，之后又多了一个交接说明提交。）
+2. ✅ **v1.2.0 已打并推送**：本地/远端 tag 均指向 `0ebf184`（轻量 tag，非 annotated）。
+   - CI：`Build & Release`（`push` / `v1.2.0`）= **success**，2026-11-29T02:18:11Z 触发。
+   - Release：2026-11-29T02:20:36Z 发布，**31 个附件** =
+     10 个包 ×（包 + `.sha256` + `.manifest.json`）+ `SHA256SUMS.txt`，
+     即 `Verify release assets` 的 `packages: 10` 校验通过。
+     预设：`darwin_clang`、`linux_clang`、`linux_gnu`、`msvc_x64_{debug,release}`、
+     `msvc_x86_{debug,release}`、`win_clang_cl_{debug,release}`、`win_mingw`。
+3. ✅ **origin 侧接入路径已是新名**（未再改动 origin 仓）：
+   `E:\code\origin\CMakeLists.txt:99-101` 现为
+
    ```cmake
-   include("${CMAKE_THIRD_PARTY_PATH}/cmake/ThirdPartyBuildConfig.cmake")
+   if (EXISTS "${CMAKE_THIRD_PARTY_PATH}/cmake/ThirdPartyBuildConfig.cmake")
+     include("${CMAKE_THIRD_PARTY_PATH}/cmake/ThirdPartyBuildConfig.cmake")
    ```
-   相关变量族：`THIRD_PARTY_BUILD_ROOT`、`THIRD_PARTY_BUILD_PRESET`（旧名不再兼容）。
+
+   全文件已无 `third_lib.cmake` / `THIRD_LIB_*` 残留；相关变量族为
+   `THIRD_PARTY_BUILD_ROOT`、`THIRD_PARTY_BUILD_PRESET`（旧名不再兼容）。
+   `E:\code\origin` 工作区干净、`ahead 5`（本地提交，与本次迁移无关）。
+
+**本机复核环境提示**：复核期间首次 `git fetch origin --tags`
+报 `RPC failed; curl 28 Recv failure: Connection was reset`，
+重试 `git ls-remote` 即成功；DNS 与 443 均正常、无代理变量，属 GitHub 侧连接抖动，无需处理。
 
 ---
 
@@ -136,6 +147,8 @@ cmake --preset win_mingw_release && cmake --build --preset win_mingw_release_bui
 
 ## 8. 新会话怎么接着干
 
-1. 让工作目录指向 `E:\code\third-party-build`。
-2. 说一句：「先读 `docs/handoff/2026-11-29-rename-handoff.md`，按第 3 节继续」。
-3. 剩下的事：`push master` → 打 `v1.2.0` tag → 看 CI 与 Release 附件 →（可选）改 origin 的 include 路径。
+**本交接已收尾，无需再“接着干”**：第 3 节三项均已完成（见上）。
+后续若还要动本仓，正常从 `master`（`0ebf184`）切分支即可；产物一律走
+`release/` + GitHub Release，不提交 `release/`。
+
+仍开放的只有第 7 节的已知技术债，按需单独立项，不依赖本迁移。

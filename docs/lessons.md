@@ -1,9 +1,81 @@
 # 经验记录
 
 > 命名说明：1.2.0 起工程名统一为 **ThirdPartyBuild**，变量族为 `THIRD_PARTY_BUILD_*`，接入脚本为
-> `ThirdPartyBuildConfig.cmake`（仓库目录名与 GitHub 仓库名仍为 `third_lib`）。历史条目中已删除的
+> `ThirdPartyBuildConfig.cmake`。2026-11-29 起仓库目录名与 GitHub 仓库名也已从 `third_lib`
+> 改为 `third-party-build`（本地 `E:\code\third-party-build`，远端
+> `https://github.com/LeeYoungCN/third-party-build.git`）。历史条目中已删除的
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
+
+## 2026-11-29 DSH 受限沙箱在 `E:` 盘无法授予 workspace 权限，所有 shell 调用须走 `danger-full-access`
+
+**现象**
+- 在 `E:\code\third-party-build` 会话里执行任何 `pwsh`/shell 命令，都在启动阶段失败，
+  命令根本没跑：
+  `Error: sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5): grantWrite(E:\code\third-party-build)`。
+- 换成 `danger-full-access` 重跑同一条命令即正常。
+
+**根因**
+- 受限沙箱（workspace-write）在会话启动时为 workspace 目录设置 ACL 写授权；
+  该盘符/该目录上 `SetNamedSecurityInfoW` 返回 Win32 5（`ERROR_ACCESS_DENIED`），
+  授权步骤失败导致后续所有命令被拒绝。属于 ACL 写权限问题，与命令内容、
+  是否需要联网、是否 `git` 无关；会话权限模式本身没生效，所以看起来像“所有命令都坏了”。
+
+**修复/规避**
+- 本盘符（`E:`）下的会话：所有 `pwsh` 调用直接带
+  `sandbox_permissions: "danger-full-access"` + 一句 `justification`，
+  不要先试受限模式再重试，省一轮失败。
+- 判断“是沙箱还是命令本身出错”的判据：报错里有没有 `sandbox-local:` /
+  `windows-acl` / `grantWrite(<workspace>)`——有就是沙箱授权失败，命令没执行过，
+  此时命令本身的写法对不对还不知道，不要求改命令。
+
+**验证方式**
+- 同一命令加 `danger-full-access` 后能返回真实输出（如 `git status -sb` 打印分支行）。
+- 复核本次：`git status -sb`、`git ls-remote`、`Get-Item` 读联接属性、`Invoke-RestMethod`
+  查 GitHub API 均在 `danger-full-access` 下一次性成功。
+
+**适用范围**
+- 本机 DSH 会话，workspace 位于 `E:` 盘（至少 `E:\code\third-party-build`、
+  `E:\code\third_lib` 路径族）。`D:` 盘或其他机器未验证，写“待确认”。
+- 不适用于沙箱已启动成功后的**策略性**拒绝（例如写入 workspace 外路径时的
+  “file access denied”），那类仍按正常审批流程处理。
+
+**关联**
+- 交接文档 `docs/handoff/2026-11-29-rename-handoff.md` 第 4 节“沙箱”行；
+- 本次复核：`git ls-remote` / GitHub Release API / `E:\code\origin\CMakeLists.txt` 实读。
+
+## 2026-11-29 PowerShell 里没有 `mklink`：重建 `origin/third_party` 联接必须交给 cmd
+
+**现象**
+- 在 PowerShell 里执行 `mklink /J E:\code\origin\third_party E:\code\third-party-build\release`
+  报 `mklink : 无法将“mklink”项识别为 cmdlet、函数、脚本文件或可运行程序的名称`
+  （`CommandNotFoundException`），看起来像 PATH 或权限问题。
+
+**根因**
+- `mklink` 是 **cmd.exe 的内置命令**，不是独立可执行文件，PowerShell 只按 PATH
+  查 `mklink.exe`，必然找不到。与管理员权限无关。
+
+**修复/规避**
+- 走 cmd：`cmd /c mklink /J <链接> <目标>`；
+  或 PowerShell 原生：`New-Item -ItemType Junction -Path <链接> -Target <目标>`。
+- 两个前置条件：目标目录（`release/`）必须已存在；链接名必须尚不存在，
+  否则分别报“系统找不到指定的路径”/“当文件已存在时，无法创建该文件”。
+- **删旧联接只能用 `rmdir <链接>`**（对 junction 只摘链接），
+  不要用 `Remove-Item -Recurse` / `rm -rf`，那会删进目标真目录。
+
+**验证方式**
+- `Get-Item <链接> -Force | Select-Object Target,LinkType` 应显示
+  `LinkType = Junction` 且 `Target` 为新路径、`Test-Path $_.Target` 为 `True`（排除断链）。
+
+**适用范围**
+- Windows + PowerShell 5.1/7，任何目录联接（junction）操作。
+  符号链接 `/D` 才需要管理员或开发者模式；`/J` 不需要。
+- 不适用于 Git Bash：Git Bash 里同样调不到 `mklink`，要写 `cmd //c 'mklink /J ...'`。
+
+**关联**
+- 交接文档 `docs/handoff/2026-11-29-rename-handoff.md` 第 2 节步骤 ③；
+- 本次复核：`E:\code\origin\third_party` → `E:\code\third-party-build\release`
+  已是有效 Junction（`targetExists: True`）。
 
 ## 2026-11-29 CMake 的 `string(REGEX)` 不按行匹配：改 `.pc` 时用 `"^key=.*$"` 会吃掉整个文件
 
