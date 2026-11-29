@@ -10,7 +10,7 @@ name: Build & Release
 #     clang-cl 会自行定位 MSVC 的 INCLUDE/LIB（走 registry），所以不需要 vcvars/vswhere；
 #   - msvc_*（cl.exe + Ninja）必须先把 vcvars 环境导入进程，CI 用
 #     ilammy/msvc-dev-cmd 导入；msvc_x64_debug 必须由 CI 产出，否则 origin 默认的
-#     Debug preset 拿不到与 pin 一致、能被 third_lib.cmake 路由选中的包；
+#     Debug preset 拿不到与 pin 一致、能被 third_party_build.cmake 路由选中的包；
 #   - win_clang_msvc_* / win_clang_mingw_* 的 CMakePresets 里缓存了本机
 #     D:/Programs/LLVM_msvc/bin/clang.exe，托管 runner 上没有这套路径，仍只本地构建。
 #
@@ -18,7 +18,7 @@ name: Build & Release
 #   - MSVC ABI 族（msvc_*、win_clang_cl_*、win_clang_msvc_*）必须双份：
 #     Debug 用 /MDd + _ITERATOR_DEBUG_LEVEL=2，Release 用 /MD，混用直接 LNK2038；
 #   - MinGW / Linux / macOS 上 Debug 只多 -g，libstdc++ 运行时相同，ABI 不分叉，
-#     因此 CI 只出 release 包（消费方用 Debug 构建时 third_lib.cmake 会自动退让到 _release）。
+#     因此 CI 只出 release 包（消费方用 Debug 构建时 third_party_build.cmake 会自动退让到 _release）。
 #
 # 产物不回写仓库：release/ 已在 .gitignore 里。tag 触发时 release job 把压缩包、
 # .sha256、.manifest.json 与汇总的 SHA256SUMS.txt 发到 GitHub Release；
@@ -111,8 +111,8 @@ jobs:
         id: strings
         shell: bash
         run: |
-          # 包名里的版本：tag 用 tag 名（v1.0.0），其余用 v<THIRD_LIB_VERSION>-dev+g<sha7>。
-          file_version="$(sed -n 's/^set(THIRD_LIB_VERSION "\([^"]*\)".*/\1/p' CMakeLists.txt | head -1)"
+          # 包名里的版本：tag 用 tag 名（v1.0.0），其余用 v<THIRD_PARTY_BUILD_VERSION>-dev+g<sha7>。
+          file_version="$(sed -n 's/^set(THIRD_PARTY_BUILD_VERSION "\([^"]*\)".*/\1/p' CMakeLists.txt | head -1)"
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             pkg_version="${GITHUB_REF_NAME}"
           elif [ -n "${file_version}" ]; then
@@ -132,9 +132,9 @@ jobs:
           set -eo pipefail
           file_version="${{ steps.strings.outputs.file-version }}"
           tag_version="${GITHUB_REF_NAME#v}"
-          echo "CMakeLists.txt THIRD_LIB_VERSION: ${file_version:-unset}, tag: ${tag_version}"
+          echo "CMakeLists.txt THIRD_PARTY_BUILD_VERSION: ${file_version:-unset}, tag: ${tag_version}"
           if [ "${file_version}" != "${tag_version}" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match THIRD_LIB_VERSION '${file_version}' in CMakeLists.txt"
+            echo "::error::tag ${GITHUB_REF_NAME} does not match THIRD_PARTY_BUILD_VERSION '${file_version}' in CMakeLists.txt"
             exit 1
           fi
 
@@ -250,7 +250,7 @@ jobs:
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: third_lib-package-${{ matrix.preset }}
+          name: third_party_build-package-${{ matrix.preset }}
           path: out/pkg/*
           if-no-files-found: error
           retention-days: 7
@@ -264,7 +264,7 @@ jobs:
       - name: Download all packages
         uses: actions/download-artifact@v4
         with:
-          pattern: third_lib-package-*
+          pattern: third_party_build-package-*
           path: dist
           merge-multiple: true
 

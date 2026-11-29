@@ -14,7 +14,7 @@
             "args": [
                 "--configure"
             ],
-            "detail": "按预设配置 out/build/<preset>（生成 third_lib_build.conf）",
+            "detail": "按预设配置 out/build/<preset>（生成 third_party_build.conf）",
             "problemMatcher": [
                 "$gcc"
             ]

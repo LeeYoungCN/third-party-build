@@ -3,15 +3,15 @@
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
 # 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/）
-#              + release/cmake/ThirdLibConfig.cmake（接入脚本，仓库里只有一份）
+#              + release/cmake/ThirdPartyBuildConfig.cmake（接入脚本，仓库里只有一份）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
-#   unzip third_lib-win_mingw_debug-v1.2.0.zip -d third_party/win_mingw_debug
+#   unzip third_party_build-win_mingw_debug-v1.2.0.zip -d third_party/win_mingw_debug
 #
 # 产物（out/pkg/）：
-#   third_lib-<preset>-<tag>.zip|tar.gz      压缩包
-#   third_lib-<preset>-<tag>.<ext>.sha256    压缩包的 SHA256
-#   third_lib-<preset>-<tag>.manifest.json   本包清单：各三方包版本 + 库文件逐项 SHA256
+#   third_party_build-<preset>-<tag>.zip|tar.gz      压缩包
+#   third_party_build-<preset>-<tag>.<ext>.sha256    压缩包的 SHA256
+#   third_party_build-<preset>-<tag>.manifest.json   本包清单：各三方包版本 + 库文件逐项 SHA256
 #                                            + 归档 SHA256（CI 用它复核 pin 版本）
 #
 # 用法：
@@ -40,9 +40,9 @@ readonly PACKAGE_ROOT_DIR="${ROOT_DIR}/out/pkg"
 arg_preset=""
 arg_tag=""
 
-# 从 CMakeLists.txt 读工程版本（set(THIRD_LIB_VERSION "1.0.0")），读不到返回空。
-function read_third_lib_version() {
-    sed -n 's/^set(THIRD_LIB_VERSION "\([^"]*\)".*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -1
+# 从 CMakeLists.txt 读工程版本（set(THIRD_PARTY_BUILD_VERSION "1.0.0")），读不到返回空。
+function read_third_party_build_version() {
+    sed -n 's/^set(THIRD_PARTY_BUILD_VERSION "\([^"]*\)".*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -1
 }
 
 function print_help() {
@@ -51,19 +51,19 @@ function print_help() {
     echo "    -s, --preset=<preset-name>         Package release/<preset-name>. Required."
     echo "                                       List all presets of this platform: --preset=list"
     echo ""
-    echo "    -t, --tag=<tag>                    Tag used in archive name, default: v<THIRD_LIB_VERSION>"
+    echo "    -t, --tag=<tag>                    Tag used in archive name, default: v<THIRD_PARTY_BUILD_VERSION>"
     echo "                                       from CMakeLists.txt (yyyyMMdd if unavailable)."
-    echo "                                       Example: v1.2.0 -> third_lib-win_mingw_debug-v1.2.0.zip"
+    echo "                                       Example: v1.2.0 -> third_party_build-win_mingw_debug-v1.2.0.zip"
     echo ""
     echo "        --help                         Get help info."
     echo ""
     echo "Output:"
-    echo "    out/pkg/third_lib-<preset>-<tag>.zip      (Windows)"
-    echo "    out/pkg/third_lib-<preset>-<tag>.tar.gz   (Linux / macOS)"
-    echo "    out/pkg/third_lib-<preset>-<tag>.<ext>.sha256"
-    echo "    out/pkg/third_lib-<preset>-<tag>.manifest.json  (package versions + per-file SHA256)"
+    echo "    out/pkg/third_party_build-<preset>-<tag>.zip      (Windows)"
+    echo "    out/pkg/third_party_build-<preset>-<tag>.tar.gz   (Linux / macOS)"
+    echo "    out/pkg/third_party_build-<preset>-<tag>.<ext>.sha256"
+    echo "    out/pkg/third_party_build-<preset>-<tag>.manifest.json  (package versions + per-file SHA256)"
     echo ""
-    echo "Archive content: release/<preset>/* + cmake/ThirdLibConfig.cmake + USAGE.md (docs/usage.md)"
+    echo "Archive content: release/<preset>/* + cmake/ThirdPartyBuildConfig.cmake + USAGE.md (docs/usage.md)"
 }
 
 function init_package_preset() {
@@ -124,14 +124,14 @@ function init_package_preset() {
     if [ -z "${package_tag}" ]; then
         # 默认用 CMakeLists.txt 里的工程版本（带 v 前缀，与 git tag 一致）；
         # 读不到时退回日期，保证仍能出包。
-        package_version="$(read_third_lib_version)"
+        package_version="$(read_third_party_build_version)"
         if [ -n "${package_version}" ]; then
             package_tag="v${package_version}"
         else
             package_tag="$(date "+%Y%m%d")"
         fi
     fi
-    package_name="third_lib-${package_preset}-${package_tag}"
+    package_name="third_party_build-${package_preset}-${package_tag}"
     package_file="${PACKAGE_ROOT_DIR}/${package_name}.${package_ext}"
 }
 
@@ -185,7 +185,7 @@ function write_manifest() {
     local preset_dir="${1}"
     local archive_file="${2}"
     local manifest_file="${PACKAGE_ROOT_DIR}/${package_name}.manifest.json"
-    local third_lib_version=""
+    local third_party_build_version=""
     local git_commit=""
     local cjson_version=""
     local gtest_version=""
@@ -195,7 +195,7 @@ function write_manifest() {
     local path=""
     local hash=""
 
-    third_lib_version="$(read_third_lib_version)"
+    third_party_build_version="$(read_third_party_build_version)"
     git_commit="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     cjson_version="$(read_package_version "${preset_dir}/cjson/lib/cmake/cJSON/cJSONConfigVersion.cmake")"
     gtest_version="$(read_package_version "${preset_dir}/googletest/lib/cmake/GTest/GTestConfigVersion.cmake")"
@@ -222,7 +222,7 @@ EOF
   "name": "${package_name}",
   "preset": "${package_preset}",
   "tag": "${package_tag}",
-  "third_lib_version": "${third_lib_version}",
+  "third_party_build_version": "${third_party_build_version}",
   "generated_at": "$(date -u "+%Y-%m-%dT%H:%M:%SZ")",
   "git_commit": "${git_commit}",
   "packages": {
@@ -271,19 +271,19 @@ function package_preset_dir() {
         exit 1
     fi
 
-    # 接入脚本：仓库里只维护一份（cmake/config/ThirdLibConfig.cmake，refresh 镜像到 release/cmake/），
-    # 打包时注入，让解压后的目录仍然可以直接 include("${THIRD_LIB_ROOT}/cmake/ThirdLibConfig.cmake")。
-    local access_script="${INSTALL_ROOT_DIR}/cmake/ThirdLibConfig.cmake"
+    # 接入脚本：仓库里只维护一份（cmake/config/ThirdPartyBuildConfig.cmake，refresh 镜像到 release/cmake/），
+    # 打包时注入，让解压后的目录仍然可以直接 include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")。
+    local access_script="${INSTALL_ROOT_DIR}/cmake/ThirdPartyBuildConfig.cmake"
     if [ ! -f "${access_script}" ]; then
         # CI 上不跑 refresh_config_file.sh，直接取源文件
-        access_script="${ROOT_DIR}/cmake/config/ThirdLibConfig.cmake"
+        access_script="${ROOT_DIR}/cmake/config/ThirdPartyBuildConfig.cmake"
     fi
     if [ -f "${access_script}" ]; then
         # 注入时把版本占位符替换成 CMakeLists.txt 里的实际值（唯一源），保证包里带正确版本
         local access_version
-        access_version="$(read_third_lib_version)"
+        access_version="$(read_third_party_build_version)"
         if ! mkdir -p "${stage_dir}/cmake" ||
-            ! sed "s|@THIRD_LIB_VERSION@|${access_version}|g" "${access_script}" >"${stage_dir}/cmake/ThirdLibConfig.cmake"; then
+            ! sed "s|@THIRD_PARTY_BUILD_VERSION@|${access_version}|g" "${access_script}" >"${stage_dir}/cmake/ThirdPartyBuildConfig.cmake"; then
             print_log "Copy [${access_script}] to [${stage_dir}/cmake] failed." error
             rm -rf "${stage_dir}"
             exit 1

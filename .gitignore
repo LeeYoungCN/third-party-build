@@ -11,5 +11,5 @@ stamp
 *.pyc
 
 # 预编译产物不进版本库：由本地构建或 GitHub Release 附件（压缩包 + manifest + SHA256SUMS）提供。
-# release/cmake/third_lib.cmake 是接入脚本的本地镜像，源文件是 cmake/config/third_lib.cmake。
+# release/cmake/ThirdPartyBuildConfig.cmake 是接入脚本的本地镜像，源文件是 cmake/config/ThirdPartyBuildConfig.cmake。
 release

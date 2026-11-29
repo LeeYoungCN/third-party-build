@@ -1,37 +1,42 @@
 # 经验记录
 
+> 命名说明：1.2.0 起工程名统一为 **ThirdPartyBuild**，变量族为 `THIRD_PARTY_BUILD_*`，接入脚本为
+> `ThirdPartyBuildConfig.cmake`（仓库目录名与 GitHub 仓库名仍为 `third_lib`）。历史条目中已删除的
+> 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
+> 便于对照当时的报错与提交。
+
 ## 2026-11-29 分发物的版本要随产物走，但只保留一个源（`CMakeLists.txt`）
 
 **现象**
-- 只拿到 `third_party/<preset>` 或解压出的压缩包时，无法判断这批库是 third_lib 的哪个版本产出的；
+- 只拿到 `third_party/<preset>` 或解压出的压缩包时，无法判断这批库是 ThirdPartyBuild 的哪个版本产出的；
   版本只写在仓库侧的 `CMakeLists.txt` / `README.md` / 打包产物里的 `out/pkg/*.manifest.json` 中。
 - 反向尝试：把版本写进接入脚本，但接入脚本是**按预设共享**的同一份文件，一旦写死版本，
   升级版本就要同时改 `CMakeLists.txt` 与脚本，两处必然漂移。
 
 **根因**
-- “谁是唯一源”没定清：third_lib 自身版本（整仓唯一值）适合放进接入脚本；三方包版本
+- “谁是唯一源”没定清：ThirdPartyBuild 自身版本（整仓唯一值）适合放进接入脚本；三方包版本
   （每预设不同）只能由各包自带 `<Pkg>ConfigVersion.cmake` 提供。二者混在一起才会打架。
 
 **修复/规避**
-- 接入脚本（现名 `cmake/config/ThirdLibConfig.cmake`）里写占位符 `set(ThirdLib_VERSION "@THIRD_LIB_VERSION@")`，
+- 接入脚本（现名 `cmake/config/ThirdPartyBuildConfig.cmake`）里写占位符 `set(ThirdPartyBuild_VERSION "@THIRD_PARTY_BUILD_VERSION@")`，
   由 `script/refresh_config_file.sh` 与 `script/package.sh` 在生成/打包时用 `sed` 从
-  `CMakeLists.txt` 的 `set(THIRD_LIB_VERSION "x.y.z")` 替换；源码目录里没替换时回退 `unknown`。
-- 同时给出 `THIRD_LIB_VERSION` 兼容别名；三方包版本不进脚本。
-- 文件名按 CMake 包配置惯例取 `ThirdLibConfig.cmake`（不再叫 `third_lib.cmake`，与仓库同名有歧义；
-  也不用 `third_lib_router.cmake` 这种实现导向的名字）。注意它**不参与 `find_package(ThirdLib)` 的搜索**，
-  是显式 `include()` 的入口，所以不需要（也不该伪造）`ThirdLibConfigVersion.cmake`。
+  `CMakeLists.txt` 的 `set(THIRD_PARTY_BUILD_VERSION "x.y.z")` 替换；源码目录里没替换时回退 `unknown`。
+- 同时给出 `THIRD_PARTY_BUILD_VERSION` 兼容别名；三方包版本不进脚本。
+- 文件名按 CMake 包配置惯例取 `ThirdPartyBuildConfig.cmake`（不再叫 `third_lib.cmake`，与仓库同名有歧义；
+  也不用 `third_lib_router.cmake` 这种实现导向的名字）。注意它**不参与 `find_package(ThirdPartyBuild)` 的搜索**，
+  是显式 `include()` 的入口，所以不需要（也不该伪造）`ThirdPartyBuildConfigVersion.cmake`。
 
 **验证方式**
-- `./script/refresh_config_file.sh` 后 `release/cmake/ThirdLibConfig.cmake` 里是 `set(ThirdLib_VERSION "1.2.0")`。
-- `cmake -P` 探针 `include(.../cmake/ThirdLibConfig.cmake)` 后 `message` 出 `ThirdLib_VERSION=1.2.0`。
-- `./script/package.sh` 打的包解压后 `cmake/ThirdLibConfig.cmake` 里版本与包名一致。
+- `./script/refresh_config_file.sh` 后 `release/cmake/ThirdPartyBuildConfig.cmake` 里是 `set(ThirdPartyBuild_VERSION "1.2.0")`。
+- `cmake -P` 探针 `include(.../cmake/ThirdPartyBuildConfig.cmake)` 后 `message` 出 `ThirdPartyBuild_VERSION=1.2.0`。
+- `./script/package.sh` 打的包解压后 `cmake/ThirdPartyBuildConfig.cmake` 里版本与包名一致。
 
 **适用范围**
 - 所有“仓库 == 分发单元、产物按预设/变体分目录”的预编译依赖仓库。
 - 不适用于版本只在打包层维护、树内不需要自描述的场景（如纯源码子模块）。
 
 **关联**
-- 变更：`cmake/config/ThirdLibConfig.cmake`、`script/refresh_config_file.sh`、`script/package.sh`、
+- 变更：`cmake/config/ThirdPartyBuildConfig.cmake`、`script/refresh_config_file.sh`、`script/package.sh`、
   `README.md`、`docs/usage.md`、`CHANGELOG.md`（1.2.0）
 
 ## 2026-11-29 预编译产物不进版本库：配方进 git，二进制进 Release
@@ -72,7 +77,7 @@
 - `cjson_relocatable.cmake` 第一版只改 `cjson.cmake` 的 `set(_IMPORT_PREFIX "<构建机路径>")`，
   检查脚本也只 `grep` 这一行，看起来“13 个预设全部可重定位”。
 - 实际把包解压到别处后 `find_package(cJSON CONFIG)` 报：
-  `The imported target "cjson" references the file "D:/a/third_lib/.../libcjson.dll.a" but this file does not exist.`
+  `The imported target "cjson" references the file "D:/a/ThirdPartyBuild/.../libcjson.dll.a" but this file does not exist.`
 
 **根因**
 - cJSON 的导出由 4 个文件组成：`cJSONConfig.cmake`（`CJSON_INCLUDE_DIRS`）、`cjson.cmake`
@@ -137,10 +142,10 @@
 - 变更：`CMakePresets.json`（`project_build_base.targets`）、`.github/workflows/build-release.yml`（step 名与注释）、
   `README.md` / `docs/usage.md`（入口说明）、`docs/lessons.md`（本条目 + 修正旧条目）
 
-## 2026-11-28 ThirdLibConfig.cmake 只做路由，三方库一律走自带 find_package
+## 2026-11-28 ThirdPartyBuildConfig.cmake 只做路由，三方库一律走自带 find_package
 
 **现象**
-- 旧的 `cmake/config/ThirdLibConfig.cmake` 会给 cJSON / googletest 手工造 imported target
+- 旧的 `cmake/config/ThirdPartyBuildConfig.cmake` 会给 cJSON / googletest 手工造 imported target
   （`third_lib::cjson`、`third_lib::gtest`），还用 `find_library` 自己拼 include/lib 路径，
   于是同一份“路径解析逻辑”要在脚本里和维护者脑子里各维护一遍；cJSON 又另有一份
   `cjson.cmake` 兼容片段做同目录转发，`release/<preset>/cmake/` 里因此要放两个文件。
@@ -151,36 +156,36 @@
 - 最初的接入脚本是为了绕过 `${CMAKE_THIRD_PARTY_PATH}/${CMAKE_PRESET}` 这种“路径要消费方自己拼”
   的老写法，顺带把 target 也包了；预设路由（按编译器 + 构建类型挑 `<root>/<preset>`）才是真正
   消费方缺的那块。路由一旦独立，target 层就没有存在价值。
-- 多份 `ThirdLibConfig.cmake` 的来源不是手抄，而是 `install(FILES ...)` 的产物：每个预设
+- 多份 `ThirdPartyBuildConfig.cmake` 的来源不是手抄，而是 `install(FILES ...)` 的产物：每个预设
   `installDir=release/<preset>`，所以装出来各有一份；这也解释了为什么它们内容完全相同。
 
 **修复/规避**
-- `ThirdLibConfig.cmake` 只做两件事：挑预设目录、把 `<preset>/googletest`、`<preset>/cjson`
+- `ThirdPartyBuildConfig.cmake` 只做两件事：挑预设目录、把 `<preset>/googletest`、`<preset>/cjson`
   `list(APPEND CMAKE_PREFIX_PATH ...)`。之后消费方写标准写法：
   `find_package(cJSON CONFIG)` → target `cjson`；`find_package(GTest CONFIG)` → `GTest::gtest(_main)`。
 - 删掉 `third_lib_add_package()` / `third_lib_add_packages()` / `THIRD_LIB_AUTOLOAD` /
   `third_lib::*` target / `CJSON_*`、`GTEST_*` 兼容变量，以及 `cmake/config/cjson.cmake` 片段；
-  预设目录的 `cmake/` 里曾有 `cjson.cmake` + `ThirdLibConfig.cmake` 两个文件。
+  预设目录的 `cmake/` 里曾有 `cjson.cmake` + `ThirdPartyBuildConfig.cmake` 两个文件。
 - 后续（同一决策的延伸）：路由脚本与预设无关，**不再按预设复制**。仓库只维护一份
-  `release/cmake/ThirdLibConfig.cmake`，`release/<preset>/cmake/` 整个删除；压缩包由
+  `release/cmake/ThirdPartyBuildConfig.cmake`，`release/<preset>/cmake/` 整个删除；压缩包由
   `script/package.sh` 打包时把这份注入到顶层 `cmake/`，解压后依旧自足。
-  代价：直接 vendored 单个预设目录时没有 `cmake/ThirdLibConfig.cmake`，要么把它拷进去，
+  代价：直接 vendored 单个预设目录时没有 `cmake/ThirdPartyBuildConfig.cmake`，要么把它拷进去，
   要么自己 `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson")`。
 - 选预设的规则与 MSVC ABI 护栏保持原样（`_debug/_release` 只在 MSVC ABI 族强制、其余族允许退让）。
 
 **验证**
-- 消费方只写 `set(THIRD_LIB_ROOT ...)` + 两个 `find_package`，Debug 与 Release 两套预设都能
+- 消费方只写 `set(THIRD_PARTY_BUILD_ROOT ...)` + 两个 `find_package`，Debug 与 Release 两套预设都能
   configure/构建/运行（`ok cjson {"v":1}`、gtest 用例 PASSED）。
-- `release/cmake/` 只有一份 `ThirdLibConfig.cmake`（11KB），13 个 `release/<preset>/cmake/` 已删除；
+- `release/cmake/` 只有一份 `ThirdPartyBuildConfig.cmake`（11KB），13 个 `release/<preset>/cmake/` 已删除；
   `script/refresh_config_file.sh` 会 `Remove per-preset cmake dir`；
-  `script/package.sh` 打的包里顶层有 `cmake/ThirdLibConfig.cmake` + `USAGE.md`。
+  `script/package.sh` 打的包里顶层有 `cmake/ThirdPartyBuildConfig.cmake` + `USAGE.md`。
 
 **适用范围**
 - 所有通过 `install(FILES ...)` 分发接入脚本、且依赖 `<root>/<preset>` 布局的场景。
 - 不适用于需要“库文件不在标准 `lib/`、包配置缺失”的三方库：那种仍然只能手写路径。
 
 **关联**
-- 变更：`cmake/config/ThirdLibConfig.cmake`（纯路由）、删除 `cmake/config/cjson.cmake`、
+- 变更：`cmake/config/ThirdPartyBuildConfig.cmake`（纯路由）、删除 `cmake/config/cjson.cmake`、
   `README.md` / `docs/usage.md` / `CHANGELOG.md`（1.1.0）、origin `src/CMakeLists.txt`
   （改回 `find_package(GTest CONFIG QUIET)`）
 - 相关经验：“cJSON 的 CMake 导出不可重定位”、“消费方不该被要求提供 CMAKE_PRESET”
@@ -190,9 +195,9 @@
 **现象**
 - 把 `release/<preset>/cjson` 装到 `origin/third_party/<preset>/` 后，消费方
   `find_package(cJSON CONFIG)` 直接失败：
-  `The imported target "cjson" references the file "D:/a/third_lib/release/msvc_x64_release/cjson/lib/cjson.lib" but this file does not exist.`
+  `The imported target "cjson" references the file "D:/a/ThirdPartyBuild/release/msvc_x64_release/cjson/lib/cjson.lib" but this file does not exist.`
 - `release/<preset>/cjson/lib/cmake/cJSON/cjson.cmake:50` 是
-  `set(_IMPORT_PREFIX "D:/a/third_lib/.../cjson")`，`INTERFACE_INCLUDE_DIRECTORIES`、
+  `set(_IMPORT_PREFIX "D:/a/ThirdPartyBuild/.../cjson")`，`INTERFACE_INCLUDE_DIRECTORIES`、
   `IMPORTED_IMPLIB_*`、`IMPORTED_LOCATION_*`、`CJSON_INCLUDE_DIRS` 全是绝对路径。
 
 **根因**
@@ -325,37 +330,37 @@
 - 所有在 macOS（或 BSD 用户态）上执行的 `script/package.sh`；Windows/Linux 行为不变。
 - 不覆盖 `cmake_tools.sh`：它仍是 GNU getopt 专用，macOS 本地构建需先装 GNU getopt 或改用 `cmake --preset`。
 
-## 2026-11-28 顶层漏 include `configure_summary.cmake`：configure 成功但没有 `third_lib_build.conf`
+## 2026-11-28 顶层漏 include `configure_summary.cmake`：configure 成功但没有 `third_party_build.conf`
 
 **现象**
 - `cmake --preset msvc_x64_release` 返回 0、输出只有编译器探测与 `-- Configuring done`，
-  没有 `===== ThirdParty configure =====` 摘要；`out/build/<preset>/third_lib_build.conf` 不存在。
+  没有 `===== ThirdPartyBuild configure =====` 摘要；`out/build/<preset>/third_party_build.conf` 不存在。
 - 表面无害，实际 `script/cmake_tools.sh` 的 `init_cmake_env()` 要 source 这个文件，
-  后续 `--build/--install` 会因文件缺失而失败；CI 也拿不到 `third_lib_version` 等值。
+  后续 `--build/--install` 会因文件缺失而失败；CI 也拿不到 `ThirdPartyBuild_version` 等值。
 
 **根因**
 - 该 include 在多次改写 `CMakeLists.txt`（对齐 origin → 删 utils → 补 external_project 循环 → 加版本号）时被漏掉。
   CMake 不会因为“少 include 一个只打印/生成文件的脚本”而报错，所以 configure 永远“成功”。
 
 **修复/规避**
-- 在 `CMakeLists.txt` 的顶层块（`install(FILES ... ThirdLibConfig.cmake)` 之后、`foreach` 引入三方仓之前）加回：
+- 在 `CMakeLists.txt` 的顶层块（`install(FILES ... ThirdPartyBuildConfig.cmake)` 之后、`foreach` 引入三方仓之前）加回：
   ```cmake
-  if (THIRD_LIB_TOP_LEVEL)
+  if (THIRD_PARTY_BUILD_TOP_LEVEL)
       include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/configure/configure_summary.cmake)
   endif()
   ```
-- 改 `CMakeLists.txt` 后，用“配置日志里有没有 `===== ThirdParty configure =====`”和
-  “`out/build/<preset>/third_lib_build.conf` 是否存在”两条件做最小自检（比只看 exit code 可靠）。
+- 改 `CMakeLists.txt` 后，用“配置日志里有没有 `===== ThirdPartyBuild configure =====`”和
+  “`out/build/<preset>/third_party_build.conf` 是否存在”两条件做最小自检（比只看 exit code 可靠）。
 
 **验证方式**
-- `cmake --preset msvc_x64_release`：日志出现 `-- THIRD_LIB_VERSION: 1.0.0`，
-  `grep third_lib_version out/build/msvc_x64_release/third_lib_build.conf` → `third_lib_version="1.0.0"`；
+- `cmake --preset msvc_x64_release`：日志出现 `-- THIRD_PARTY_BUILD_VERSION: 1.0.0`，
+  `grep ThirdPartyBuild_version out/build/msvc_x64_release/third_party_build.conf` → `ThirdPartyBuild_version="1.0.0"`；
   `cmake --build out/build/msvc_x64_release --target help` 里能看到 `cjson`/`googletest` 的 ExternalProject 目标。
 
 **适用范围**
-- third_lib 的顶层 `CMakeLists.txt`（作为顶层工程构建时）；被 `add_subdirectory` 嵌入时不生成该文件属预期。
+- ThirdPartyBuild 的顶层 `CMakeLists.txt`（作为顶层工程构建时）；被 `add_subdirectory` 嵌入时不生成该文件属预期。
 
-## 2026-11-28 third_lib 的 CMake 结构对齐 origin（重命名 + 组件裁剪）
+## 2026-11-28 ThirdPartyBuild 的 CMake 结构对齐 origin（重命名 + 组件裁剪）
 
 **现象**
 - `CMakeLists.txt` / `cmake/` 停留在旧 origin（LeetCode 时期）的结构：`toolchain_files/`、
@@ -365,7 +370,7 @@
   `build_config.conf.in`，脚本又还在 source `cmake_configure.conf`，配置阶段直接不可用。
 
 **根因**
-- third_lib 只在需要刷新三方库时才动，长期落后于 origin 的目录约定；两边机制同名不同物
+- ThirdPartyBuild 只在需要刷新三方库时才动，长期落后于 origin 的目录约定；两边机制同名不同物
   （`cmake_configure.conf` vs `build_config.conf`）后，一次只搬一半就会断。
 
 **修复/规避**
@@ -373,7 +378,7 @@
   `cmake/get_cmake_preset.cmake` → `cmake/preset_info.cmake`；
   `cmake/cmake_configure_info.cmake` → `cmake/configure/configure_summary.cmake`；
   `cmake/cmake_configure.conf.in` → `cmake/configure/build_config.conf.in`（生成
-  `out/build/<preset>/third_lib_build.conf`）。
+  `out/build/<preset>/third_party_build.conf`）。
 - 删除 `mockcpp`（`cmake/external_project/mockcpp.cmake`、`cmake/config/mockcpp.cmake`）：
   origin 的源码与 `third_party/` 中都不再引用它。
 - `googletest` 加 `-DBUILD_GMOCK=OFF`、tag 固定 `v1.18.0`，与 origin `cmake/fetch_gtest.cmake` 一致。
@@ -384,7 +389,7 @@
 - `cmake --list-presets`（JSON 与预设继承关系合法）、`bash -n script/cmake_tools.sh`；
   `grep` 确认无 `toolchain_files`、`cmake_configure.conf`、`mockcpp` 残留。
 - 在 Git Bash 下实跑 `./script/cmake_tools.sh --configure --preset win_mingw_debug` 通过
-  （生成 `out/build/win_mingw_debug/third_lib_build.conf`）；未执行真实构建（未下载/编译三方库）。
+  （生成 `out/build/win_mingw_debug/third_party_build.conf`）；未执行真实构建（未下载/编译三方库）。
 
 **适用范围**
 - `E:\code\third_lib`（Windows/Linux/Darwin，CMake ≥ 3.14）。
@@ -401,7 +406,7 @@
   但这些设置对产出的三方库**实际没有任何作用**。
 
 **根因**
-- third_lib 顶层工程没有任何 `add_library`/`add_executable`，所有编译都发生在
+- ThirdPartyBuild 顶层工程没有任何 `add_library`/`add_executable`，所有编译都发生在
   `ExternalProject_Add` 拉起的**独立 CMake 子构建**里；子构建只接收 `CMAKE_ARGS` 和
   `CMAKE_TOOLCHAIN_FILE`，父进程的 `add_compile_options` / `CMAKE_*_FLAGS` 不会传过去。
   真正决定 `--target` 的是 `cmake/toolchains/*.cmake`。
@@ -517,7 +522,7 @@
 
 **根因**
 - 旧语义照搬 origin：`INSTALL_ROOT_DIR=release`、`--clean` 默认类型 `all` 会同时删
-  build 与 install。origin 的 install 目录是 `out/install`（不入库），third_lib 的却是
+  build 与 install。origin 的 install 目录是 `out/install`（不入库），ThirdPartyBuild 的却是
   `release/<preset>`（入库、origin 的 `third_party/<preset>` 拷贝自它）。
 
 **修复/规避**
@@ -589,7 +594,7 @@
 
 **验证方式**
 - `./script/package.sh --preset win_mingw_debug --tag v0.0.0-test` 生成
-  `out/pkg/third_lib-win_mingw_debug-v0.0.0-test.zip`（约 5.8M）+ `.sha256`；
+  `out/pkg/ThirdPartyBuild-win_mingw_debug-v0.0.0-test.zip`（约 5.8M）+ `.sha256`；
   `cmake -E tar tf` 列出顶层为 `cjson/ cmake/ googletest/ utils/`。
 
 **适用范围**
@@ -631,12 +636,12 @@
 - `.github/workflows/build-release.yml` 的 "Configure / build / install by preset" 步骤、
   `script/load_msvc_env.sh`、`CMakePresets.json`。
 
-## 2026-11-28 消费端 `ThirdLibConfig.cmake`：库文件后缀由**消费方编译器**决定
+## 2026-11-28 消费端 `ThirdPartyBuildConfig.cmake`：库文件后缀由**消费方编译器**决定
 
 **现象**
 - 用 MSVC 的消费方工程指向 MinGW 构建的包目录（`release/win_mingw_release`）时，
   `third_lib_add_packages()` 报
-  `third_lib: cjson 库里没有可链接的库文件（.../win_mingw_release/cjson/lib）`，
+  `ThirdPartyBuild: cjson 库里没有可链接的库文件（.../win_mingw_release/cjson/lib）`，
   但该目录里确实有 `libcjson.dll.a`。
 
 **根因**
@@ -646,8 +651,8 @@
 
 **修复/规避**
 - 报错信息补上「库文件命名与编译器相关（MSVC 用 .lib，MinGW 用 .dll.a/.a），
-  请确认 THIRD_LIB_PRESET=<preset> 与当前编译器/生成器匹配」，避免被误读成路径问题。
-- 约定：`THIRD_LIB_PRESET`（或包目录名）必须与消费方的编译器/生成器一致；
+  请确认 THIRD_PARTY_BUILD_PRESET=<preset> 与当前编译器/生成器匹配」，避免被误读成路径问题。
+- 约定：`THIRD_PARTY_BUILD_PRESET`（或包目录名）必须与消费方的编译器/生成器一致；
   `CMakePresets.json` 的预设名已经把这个关系编码在名字里。
 
 **验证方式**
@@ -660,46 +665,46 @@
   同一平台上同名预设（如 `msvc_x64_release`）内部一致，不会触发这个问题。
 
 **关联**
-- `cmake/config/ThirdLibConfig.cmake` 的 `_third_lib_add_imported_library()` / `_third_lib_add_cjson()`；
+- `cmake/config/ThirdPartyBuildConfig.cmake` 的 `_third_lib_add_imported_library()` / `_third_lib_add_cjson()`；
   `README.md`「消费方一键接入」章节。
 
 ## 2026-11-28 `include()` 只能从真实存在的路径解析：多预设"自动下钻"的前提
 
 **现象**
-- 消费方写 `include("${THIRD_LIB_ROOT}/cmake/ThirdLibConfig.cmake")` 且 `THIRD_LIB_ROOT=release`（多预设父目录）时，
-  CMake 直接报 `include could not find requested file: .../release/cmake/ThirdLibConfig.cmake`，
+- 消费方写 `include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")` 且 `THIRD_PARTY_BUILD_ROOT=release`（多预设父目录）时，
+  CMake 直接报 `include could not find requested file: .../release/cmake/ThirdPartyBuildConfig.cmake`，
   脚本里的「按 `CMAKE_PRESET` 下钻」逻辑根本没机会执行。
 
 **根因**
-- `include(<file>)` 在解析前就要打开文件；父目录下没有 `cmake/ThirdLibConfig.cmake` 就到此为止，
+- `include(<file>)` 在解析前就要打开文件；父目录下没有 `cmake/ThirdPartyBuildConfig.cmake` 就到此为止，
   脚本内容不参与任何决策。下钻只能发生在「脚本已经被 include 进来」之后。
 
 **修复/规避**
 - 单预设用法（推荐、零配置）：把根目录指向**预设目录**——解压后的压缩包顶层、
-  `third_party/<preset>`、`release/<preset>` 都是这种目录，顶层就有 `cmake/ThirdLibConfig.cmake`。
-- 多预设用法：把 `ThirdLibConfig.cmake` 放到多预设父目录的 `cmake/` 下（例如 `<root>/cmake/ThirdLibConfig.cmake`），
-  再 `include("${THIRD_LIB_ROOT}/cmake/ThirdLibConfig.cmake")`；脚本看到 `<root>/<preset>/cmake` 存在时会自动下钻。
+  `third_party/<preset>`、`release/<preset>` 都是这种目录，顶层就有 `cmake/ThirdPartyBuildConfig.cmake`。
+- 多预设用法：把 `ThirdPartyBuildConfig.cmake` 放到多预设父目录的 `cmake/` 下（例如 `<root>/cmake/ThirdPartyBuildConfig.cmake`），
+  再 `include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")`；脚本看到 `<root>/<preset>/cmake` 存在时会自动下钻。
   （注：下钻的判据后来改成按消费方编译器/构建类型推断，不再要求 `CMAKE_PRESET`，见下一节。）
-- 根目录解析顺序固定为 `THIRD_LIB_ROOT` → `CMAKE_THIRD_PARTY_PATH` → 脚本自身位置的上一级，
+- 根目录解析顺序固定为 `THIRD_PARTY_BUILD_ROOT` → `CMAKE_THIRD_PARTY_PATH` → 脚本自身位置的上一级，
   并且父目录名匹配 `_debug$|_release$` 时反推 `CMAKE_PRESET`。
 
 **验证方式**
-- 解压 `third_lib-win_mingw_debug-v0.0.0-test.zip` 到临时目录，`-DTHIRD_LIB_ROOT=<解压目录>`
+- 解压 `ThirdPartyBuild-win_mingw_debug-v0.0.0-test.zip` 到临时目录，`-DTHIRD_PARTY_BUILD_ROOT=<解压目录>`
   configure 后打印 `packages=cjson;googletest;utils`，`third_lib::cjson` / `third_lib::utils` / `GTest::gtest` 均存在。
-- `-DTHIRD_LIB_ROOT=release -DCMAKE_PRESET=msvc_x64_release`（脚本从 `release/msvc_x64_release/cmake/` 加载）
+- `-DTHIRD_PARTY_BUILD_ROOT=release -DCMAKE_PRESET=msvc_x64_release`（脚本从 `release/msvc_x64_release/cmake/` 加载）
   触发下钻并打印 `按 CMAKE_PRESET=msvc_x64_release 选择包目录`。
 
 **适用范围**
 - 所有用 `include()` 引入本脚本的消费方；对 `find_package()` 型用法不适用。
 
 **关联**
-- `cmake/config/ThirdLibConfig.cmake` 第 32-64 行的根目录解析；
+- `cmake/config/ThirdPartyBuildConfig.cmake` 第 32-64 行的根目录解析；
   `script/package.sh`（压缩包顶层即预设目录内容）、`script/refresh_config_file.sh`。
 
 ## 2026-11-28 入库的 `release/<preset>/cmake/` 要用"镜像"同步，不是"只覆盖"
 
 **现象**
-- 新增 `cmake/config/ThirdLibConfig.cmake` 后，16 个 `release/<preset>/cmake/` 里都没有它；
+- 新增 `cmake/config/ThirdPartyBuildConfig.cmake` 后，16 个 `release/<preset>/cmake/` 里都没有它；
   删除 `mockcpp` 后，这些目录里的 `mockcpp.cmake`（以及 `release/<preset>/mockcpp/` 二进制产物）仍留着，
   打包时会被一起带进发布包，消费方可能链到已废弃的 mockcpp。
 
@@ -711,7 +716,7 @@
 - `script/refresh_config_file.sh` 改成镜像语义：以 `cmake/config/*.cmake` 为准覆盖/新建，
   并删除目标目录里不在源清单中的 `*.cmake`（打印 `Remove stale [...]`）。
 - 删除 `release/*/mockcpp/` 目录；`release/<preset>/cmake/` 现在固定为
-  `cjson.cmake`、`googletest.cmake`、`ThirdLibConfig.cmake`、`utils.cmake` 四个文件。
+  `cjson.cmake`、`googletest.cmake`、`ThirdPartyBuildConfig.cmake`、`utils.cmake` 四个文件。
 - 用 `done < <(find ...)` 而不是 `find ... | while ...`：管道会把循环放进子 shell，
   里面 `return 1`/`exit 1` 不会让脚本失败。
 
@@ -719,15 +724,15 @@
 - 执行 `./script/refresh_config_file.sh` 后逐个目录检查：16 个目录均为 4 个文件，
   且 `ls -d release/*/mockcpp` 无结果。
 - 重新打包 `win_mingw_debug`：`cmake -E tar tf` 顶层为 `cmake/ cjson/ googletest/ utils/`，
-  `cmake/` 下含 `ThirdLibConfig.cmake`，共 93 个条目。
+  `cmake/` 下含 `ThirdPartyBuildConfig.cmake`，共 93 个条目。
 
 **适用范围**
 - 只要 `release/<preset>` 继续入库，每次改 `cmake/config/` 后都要跑一次本脚本。
   新增预设时无需额外操作（`find` 自动覆盖 `release/*/cmake`）。
 
 **关联**
-- `script/refresh_config_file.sh`、`cmake/config/ThirdLibConfig.cmake`、
-  `CMakeLists.txt` 里的 `install(FILES .../ThirdLibConfig.cmake DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR})`。
+- `script/refresh_config_file.sh`、`cmake/config/ThirdPartyBuildConfig.cmake`、
+  `CMakeLists.txt` 里的 `install(FILES .../ThirdPartyBuildConfig.cmake DESTINATION ${EXTERNAL_CONFIG_INSTALL_DIR})`。
 
 ## 2026-11-28 `cmake -E tar` 只能归档当前目录下的真实路径
 
@@ -762,8 +767,8 @@
 ## 2026-11-28 消费方不该被要求提供 `CMAKE_PRESET`：预设交给脚本自己推断
 
 **现象**
-- 第一版 `ThirdLibConfig.cmake` 要求消费方写
-  `set(THIRD_LIB_ROOT "${PROJECT_SOURCE_DIR}/third_party/${CMAKE_PRESET}")`，
+- 第一版 `ThirdPartyBuildConfig.cmake` 要求消费方写
+  `set(THIRD_PARTY_BUILD_ROOT "${PROJECT_SOURCE_DIR}/third_party/${CMAKE_PRESET}")`，
   或依赖消费方已定义 `CMAKE_PRESET` 才能从多预设父目录下钻。
 - 用户反馈：要这个脚本的目的恰恰是**消除**消费方的 `CMAKE_PRESET`，"并不是每一个项目都有这个变量"。
 
@@ -774,44 +779,44 @@
   `CMAKE_CXX_SIMULATE_ID`、`CMAKE_SIZEOF_VOID_P`、`CMAKE_BUILD_TYPE`。
 
 **修复/规避**
-- `cmake/config/ThirdLibConfig.cmake` 新增 `_third_lib_preset_family()`（MSVC→`msvc_x86/x64`、
+- `cmake/config/ThirdPartyBuildConfig.cmake` 新增 `_ThirdPartyBuild_preset_family()`（MSVC→`msvc_x86/x64`、
   clang-cl→`win_clang_cl`、Clang+MSVC ABI→`win_clang_msvc`、Clang+MinGW ABI→`win_clang_mingw`、
   MinGW→`win_mingw`、macOS→`darwin_clang`、Linux Clang→`linux_clang`、其余→`linux_gnu`）
-  和 `_third_lib_preset_kind()`（`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则 `_release`）。
-- 多预设父目录的选择顺序：`THIRD_LIB_PRESET` 显式 → `族+类型` 精确命中 → 同族同类型 →
+  和 `_ThirdPartyBuild_preset_kind()`（`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则 `_release`）。
+- 多预设父目录的选择顺序：`THIRD_PARTY_BUILD_PRESET` 显式 → `族+类型` 精确命中 → 同族同类型 →
   同族任意 → 同类型任意 → 唯一候选 → `FATAL_ERROR`
-  （错误信息里列出可用预设并提示用 `THIRD_LIB_PRESET`）。
+  （错误信息里列出可用预设并提示用 `THIRD_PARTY_BUILD_PRESET`）。
 - **不读消费方的 `CMAKE_PRESET`**（2026-11-28 修正）：origin 每套预设都会定义 `CMAKE_PRESET`，
   早先版本优先沿用它，导致推断逻辑实际从不执行、日志还写成"沿用消费方 CMAKE_PRESET"，
   看起来像消费方必须提供该变量；更糟的是 `-DCMAKE_PRESET=xxx_release` 配 `Debug` 时会
-  直接挑中 release 包，绕过下面的 MSVC ABI 护栏。现在只按编译器/构建类型推断，钉死预设用 `THIRD_LIB_PRESET`。
-- 多预设入口固定为 `<root>/cmake/ThirdLibConfig.cmake`（`include()` 要求文件真实存在），
-  `script/refresh_config_file.sh` 额外生成 `release/cmake/ThirdLibConfig.cmake`。
+  直接挑中 release 包，绕过下面的 MSVC ABI 护栏。现在只按编译器/构建类型推断，钉死预设用 `THIRD_PARTY_BUILD_PRESET`。
+- 多预设入口固定为 `<root>/cmake/ThirdPartyBuildConfig.cmake`（`include()` 要求文件真实存在），
+  `script/refresh_config_file.sh` 额外生成 `release/cmake/ThirdPartyBuildConfig.cmake`。
 - `refresh_config_file.sh` 里遍历预设目录的 `find` 必须是 `-mindepth 2 -maxdepth 2`：
   用 `-mindepth 1` 会把新生成的 `release/cmake/` 也当成预设的 `cmake/` 目录，
   往里塞 `cjson.cmake`/`googletest.cmake`/`utils.cmake` 这些指向 `<root>/cjson` 的错误片段。
 
 **验证方式**
-- `-DTHIRD_LIB_ROOT=E:/code/third_lib/release` + `CMAKE_BUILD_TYPE=Release`（MSVC）→
-  `-- third_lib: <root>/msvc_x64_release`；改 `Debug` → `<root>/msvc_x64_debug`；
-  `-DTHIRD_LIB_PRESET=msvc_x64_debug` → `<root>/msvc_x64_debug`。
-- 单预设目录 `-DTHIRD_LIB_ROOT=<preset>` 仍直接使用，不打印选择行。
-- 解压 `third_lib-msvc_x64_release-*.zip` 后当根目录：configure/build 通过，`app.exe` 输出
+- `-DTHIRD_PARTY_BUILD_ROOT=E:/code/third_lib/release` + `CMAKE_BUILD_TYPE=Release`（MSVC）→
+  `-- ThirdPartyBuild: <root>/msvc_x64_release`；改 `Debug` → `<root>/msvc_x64_debug`；
+  `-DTHIRD_PARTY_BUILD_PRESET=msvc_x64_debug` → `<root>/msvc_x64_debug`。
+- 单预设目录 `-DTHIRD_PARTY_BUILD_ROOT=<preset>` 仍直接使用，不打印选择行。
+- 解压 `ThirdPartyBuild-msvc_x64_release-*.zip` 后当根目录：configure/build 通过，`app.exe` 输出
   `ok {"v":1}`（dll 需在 `PATH` 或可执行目录）。
-- 写测试时注意：消费方 `CMakeLists.txt` 里若无条件 `set(THIRD_LIB_ROOT ...)`，
-  会遮蔽命令行 `-DTHIRD_LIB_ROOT`（普通变量优先于 cache），测试应写
-  `if (NOT THIRD_LIB_ROOT) set(...) endif()`。
+- 写测试时注意：消费方 `CMakeLists.txt` 里若无条件 `set(THIRD_PARTY_BUILD_ROOT ...)`，
+  会遮蔽命令行 `-DTHIRD_PARTY_BUILD_ROOT`（普通变量优先于 cache），测试应写
+  `if (NOT THIRD_PARTY_BUILD_ROOT) set(...) endif()`。
 - 2026-11-28 修正后的验证（`cmake -P` 脚本模式，不依赖真实编译器）：
-  `MSVC=1 + CMAKE_BUILD_TYPE=Debug + CMAKE_PRESET=msvc_x64_release` → `-- third_lib: .../msvc_x64_debug`
-  （护栏生效）；`MSVC=0 + GNU + Debug + CMAKE_PRESET=win_mingw_debug` → `-- third_lib: .../win_mingw_release`
+  `MSVC=1 + CMAKE_BUILD_TYPE=Debug + CMAKE_PRESET=msvc_x64_release` → `-- ThirdPartyBuild: .../msvc_x64_debug`
+  （护栏生效）；`MSVC=0 + GNU + Debug + CMAKE_PRESET=win_mingw_debug` → `-- ThirdPartyBuild: .../win_mingw_release`
   （退让，日志只给路径、不再解释原因）。origin 实配 `msvc_x64_debug` 也稳定输出该路径行。
 
 **适用范围**
-- 所有 `include()` 本接入脚本的消费方；`THIRD_LIB_PRESET` 可覆盖推断。
+- 所有 `include()` 本接入脚本的消费方；`THIRD_PARTY_BUILD_PRESET` 可覆盖推断。
   脚本只挑同名预设、不切换编译器：MSVC 工程指向 `win_mingw_*` 仍会因 `.lib` / `.dll.a` 命名差异失败。
 
 **关联**
-- `cmake/config/ThirdLibConfig.cmake`（预设推断段落）、`script/refresh_config_file.sh`、
+- `cmake/config/ThirdPartyBuildConfig.cmake`（预设推断段落）、`script/refresh_config_file.sh`、
   `docs/usage.md` 第 4 节、`README.md`「消费方一键接入」。
 
 ## 2026-11-28 删 utils / 删 googletest.cmake 片段：先看三方库自带的 CMake 包配置能不能重定位
@@ -827,7 +832,7 @@
   ```
   CMake Error at .../cjson/lib/cmake/cJSON/cjson.cmake:77 (message):
     The imported target "cjson" references the file
-    "E:/Program/third_lib/release/msvc_x64_release/cjson/lib/cjson.lib"
+    "E:/Program/ThirdPartyBuild/release/msvc_x64_release/cjson/lib/cjson.lib"
     but this file does not exist.
   ```
 
@@ -835,22 +840,22 @@
 - GTest 的 `GTestTargets.cmake` 用 `get_filename_component(_IMPORT_PREFIX "${CMAKE_CURRENT_LIST_FILE}" PATH)`
   三级回推前缀，是**可重定位**的导出；cJSON（1.7.15 与升级后的 1.7.19 都一样）的 `cjson.cmake`
   把构建机绝对路径写死
-  （每个预设 7 处 `E:/Program/third_lib/...`），一旦目录被拷到别处（origin 的 `third_party/<preset>`）就断。
+  （每个预设 7 处 `E:/Program/ThirdPartyBuild/...`），一旦目录被拷到别处（origin 的 `third_party/<preset>`）就断。
 - 判断标准不是"这个库有没有 `*Config.cmake`"，而是"它的导出是否用 `_IMPORT_PREFIX` 相对定位"。
 
 **修复/规避**
 - 删除 `cmake/config/googletest.cmake`，`cmake/external_project/googletest.cmake` 不再
   `install(... RENAME googletest.cmake)`；消费方统一走 `find_package(GTest CONFIG)`（接入脚本已封装）。
 - 保留 `cmake/config/cjson.cmake`：它只设 `CJSON_PATH`/`CJSON_INC_PATH`/`CJSON_LIB_PATH`
-  并由 `ThirdLibConfig.cmake` 用 `find_library` 建 imported target，天然可重定位。
+  并由 `ThirdPartyBuildConfig.cmake` 用 `find_library` 建 imported target，天然可重定位。
 - 彻底删除 utils：`cmake/external_project/utils.cmake`、`cmake/config/utils.cmake`、
-  `THIRD_LIB_EXTERNAL_PROJECTS`、`third_lib::utils*` target、`UTILS_*` 变量、`release/*/utils`。
+  `THIRD_PARTY_BUILD_EXTERNAL_PROJECTS`、`third_lib::utils*` target、`UTILS_*` 变量、`release/*/utils`。
   `script/refresh_config_file.sh` 的镜像语义会自动 `Remove stale` 各预设里的旧片段。
 
 **验证方式**
-- `refresh_config_file.sh` 后 `release/<preset>/cmake/` 只剩 `cjson.cmake` + `ThirdLibConfig.cmake`，
-  `release/cmake/` 只有 `ThirdLibConfig.cmake`。
-- 消费方工程（`third_lib::cjson` + `GTest::gtest`）在 `-DTHIRD_LIB_ROOT=E:/code/third_lib/release`、
+- `refresh_config_file.sh` 后 `release/<preset>/cmake/` 只剩 `cjson.cmake` + `ThirdPartyBuildConfig.cmake`，
+  `release/cmake/` 只有 `ThirdPartyBuildConfig.cmake`。
+- 消费方工程（`third_lib::cjson` + `GTest::gtest`）在 `-DTHIRD_PARTY_BUILD_ROOT=E:/code/third_lib/release`、
   `CMAKE_BUILD_TYPE=Release` 下配置/构建通过：`packages=cjson;googletest`，
   `demo2.exe` 输出 `ok {"v":1}`（dll 拷到 exe 目录或加 `PATH`），`demo2_test.exe` 1 test PASSED。
 
@@ -859,7 +864,7 @@
   若将来 cJSON 升级到可重定位导出，可以再删掉 `cjson.cmake` 片段。
 
 **关联**
-- `cmake/external_project/googletest.cmake`、`cmake/config/ThirdLibConfig.cmake`、`CMakeLists.txt`、
+- `cmake/external_project/googletest.cmake`、`cmake/config/ThirdPartyBuildConfig.cmake`、`CMakeLists.txt`、
   `script/refresh_config_file.sh`、`docs/usage.md` 第 1/4 节、`README.md` 版本表。
 
 ## 2026-11-28 顶层漏掉 `external_project/*.cmake` 的 include 循环：configure 成功但 build 空转
@@ -870,8 +875,8 @@
   `ninja: error: unknown target 'cjson', did you mean 'clean'?`，`--target all` 也不编译任何三方仓。
 
 **根因**
-- 重写顶层 `CMakeLists.txt` 时保留了 `set(THIRD_LIB_EXTERNAL_PROJECTS cjson googletest)`，
-  却漏了真正去 `include()` 这些文件的循环；`THIRD_LIB_EXTERNAL_PROJECTS` 当时只用于打印摘要，
+- 重写顶层 `CMakeLists.txt` 时保留了 `set(THIRD_PARTY_BUILD_EXTERNAL_PROJECTS cjson googletest)`，
+  却漏了真正去 `include()` 这些文件的循环；`THIRD_PARTY_BUILD_EXTERNAL_PROJECTS` 当时只用于打印摘要，
   于是 configure 完全正常、build 阶段一个 ExternalProject 目标都没有。
 - 之所以长期没被发现：验证只做到 configure（`cmake --preset ... 2>&1 | grep Configuring done`），
   从未跑过 `--build`；`release/` 里的产物是历史提交，不依赖本仓当前能否构建。
@@ -880,8 +885,8 @@
 - `CMakeLists.txt` 末尾补回：
 
   ```cmake
-  foreach(third_lib_repo IN LISTS THIRD_LIB_EXTERNAL_PROJECTS)
-      include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/external_project/${third_lib_repo}.cmake)
+  foreach(ThirdPartyBuild_repo IN LISTS THIRD_PARTY_BUILD_EXTERNAL_PROJECTS)
+      include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/external_project/${ThirdPartyBuild_repo}.cmake)
   endforeach()
   ```
 
@@ -915,7 +920,7 @@
   `INCLUDES DESTINATION ${CMAKE_INSTALL_FULL_INCLUDEDIR}` 还会把 `INTERFACE_INCLUDE_DIRECTORIES` 写死。
 
 **修复/规避**
-- 保留自研 `cmake/config/cjson.cmake`（只给头/库路径，由 `ThirdLibConfig.cmake` 用 `find_library` 建 target），
+- 保留自研 `cmake/config/cjson.cmake`（只给头/库路径，由 `ThirdPartyBuildConfig.cmake` 用 `find_library` 建 target），
   或改为 `-DENABLE_TARGET_EXPORT=OFF` 后自建包配置；上游改相对 DESTINATION 才是根治（需 `PATCH_COMMAND`）。
 
 **验证方式**
@@ -1016,25 +1021,25 @@
 **修复/规避**
 - CI 只对 MSVC ABI 族出双份：矩阵 6 项 = `win_clang_cl_{debug,release}` + `win_mingw_release`
   + `linux_gnu_release` + `linux_clang_release` + `darwin_clang_release`。
-- `cmake/config/ThirdLibConfig.cmake` 增加 `_third_lib_preset_msvc_abi()`：
+- `cmake/config/ThirdPartyBuildConfig.cmake` 增加 `_ThirdPartyBuild_preset_msvc_abi()`：
   MSVC ABI 族缺少与构建类型一致的包时 **FATAL_ERROR**（提示先构建该预设，或显式
-  `THIRD_LIB_PRESET` 自行承担风险），非 MSVC ABI 族才允许"同族任意"退让；日志只打印选中的
-  包目录（`third_lib: <path>`），报错文案全部英文（避免中文在不同代码页的 IDE/CI 日志里乱码）。
+  `THIRD_PARTY_BUILD_PRESET` 自行承担风险），非 MSVC ABI 族才允许"同族任意"退让；日志只打印选中的
+  包目录（`ThirdPartyBuild: <path>`），报错文案全部英文（避免中文在不同代码页的 IDE/CI 日志里乱码）。
 - 注意 `set(var "a" "b")` 会生成列表（打印时多一个 `;`），拼提示语要用 `string(CONCAT ...)`。
 
 **验证方式**
 - 只有 `win_mingw_release` 的临时根 + gcc + `-DCMAKE_BUILD_TYPE=Debug`：
-  `-- third_lib: E:/code/third_lib/release/win_mingw_release`，链接运行成功。
+  `-- ThirdPartyBuild: E:/code/third_lib/release/win_mingw_release`，链接运行成功。
 - 只有 `msvc_x64_release` 的临时根 + cl.exe + Debug：按预期 FATAL_ERROR：
-  `third_lib: msvc_x64 uses the MSVC ABI, Debug(/MDd) and Release(/MD) packages are not interchangeable…`
-- 完整 `release/` + cl.exe：Debug → `third_lib: …/msvc_x64_debug`，Release → `third_lib: …/msvc_x64_release`。
+  `ThirdPartyBuild: msvc_x64 uses the MSVC ABI, Debug(/MDd) and Release(/MD) packages are not interchangeable…`
+- 完整 `release/` + cl.exe：Debug → `ThirdPartyBuild: …/msvc_x64_debug`，Release → `ThirdPartyBuild: …/msvc_x64_release`。
 
 **适用范围**
 - 预编译三方库的分发策略（本项目 `release/<preset>` → 消费方 `third_party/<preset>`）。
   macOS/Linux 上若将来开启 sanitizer/debug STL，需重新评估"一份够"的结论。
 
 **关联**
-- `.github/workflows/build-release.yml`、`cmake/config/ThirdLibConfig.cmake`、`README.md`、`docs/usage.md`。
+- `.github/workflows/build-release.yml`、`cmake/config/ThirdPartyBuildConfig.cmake`、`README.md`、`docs/usage.md`。
 
 ## 2026-11-28 想把 CI 产物回写进 `release/`：必须"单 job 汇总 + rsync --delete + [skip ci]"
 
@@ -1050,7 +1055,7 @@
 
 **修复/规避**
 - 只让一个 **串行 `publish` job** 提交：`needs: build` → `actions/checkout@v4` 且 `ref: master`
-  → `download-artifact pattern: third_lib-build-*`（build job 额外上传 `release/<preset>` 目录树，
+  → `download-artifact pattern: ThirdPartyBuild-build-*`（build job 额外上传 `release/<preset>` 目录树，
   不要复用压缩包，否则 `USAGE.md` 会混进去）→ `rsync -a --delete staging/<artifact>/ release/<preset>/`
   → `git add -A release` + `git diff --cached --quiet` 无变化就退出 → 提交
   `ci: refresh release artifacts for <tag> [skip ci]` → `git pull --rebase origin master` 后 push，失败重试。

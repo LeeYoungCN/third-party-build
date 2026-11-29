@@ -4,22 +4,22 @@ cmake_minimum_required(VERSION 3.14)
 # 安装到 release/<preset>；origin 项目把该目录整体拷到 third_party/<preset> 使用。
 # 目录约定与 origin 保持一致：
 #   cmake/preset_info.cmake               推断/规范化 CMAKE_PRESET
-#   cmake/configure/configure_summary.cmake  生成 <build>/third_lib_build.conf 并打印摘要
+#   cmake/configure/configure_summary.cmake  生成 <build>/third_party_build.conf 并打印摘要
 #   cmake/toolchains/                     各平台工具链文件
 #   cmake/external_project/               每个三方仓一个文件
 
 # 工程版本：发版时改这里。打 tag 时 CI 会校验 tag（v1.2.0）与它一致；
 # script/package.sh 的默认包名版本也取自这里。
-set(THIRD_LIB_VERSION "1.2.0")
+set(THIRD_PARTY_BUILD_VERSION "1.2.0")
 
-project(ThirdParty VERSION ${THIRD_LIB_VERSION} LANGUAGES C CXX)
+project(ThirdPartyBuild VERSION ${THIRD_PARTY_BUILD_VERSION} LANGUAGES C CXX)
 
 # 被 add_subdirectory/FetchContent 嵌入时，CMAKE_SOURCE_DIR 指向父项目；
 # 只有作为顶层工程构建时才写全局设置。
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
-    set(THIRD_LIB_TOP_LEVEL TRUE)
+    set(THIRD_PARTY_BUILD_TOP_LEVEL TRUE)
 else()
-    set(THIRD_LIB_TOP_LEVEL FALSE)
+    set(THIRD_PARTY_BUILD_TOP_LEVEL FALSE)
 endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -36,13 +36,13 @@ if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Default CMAKE_BUILD_TYPE Debug" FORCE)
 endif()
 
-# 产出 CMAKE_PRESET（推断或沿用外层给的值）与 ARCHITECTURE（写进 third_lib_build.conf）。
+# 产出 CMAKE_PRESET（推断或沿用外层给的值）与 ARCHITECTURE（写进 third_party_build.conf）。
 # preset / 脚本都会显式传 CMAKE_PRESET，推断分支同样只是“兜底手工调用”；
 # 但这一步不能省：CMAKE_PRESET 是 stamp/external_*/release 目录名的唯一来源。
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/preset_info.cmake)
 
 # 三方仓清单：同时也是 include 顺序（构建依赖顺序）。
-set(THIRD_LIB_EXTERNAL_PROJECTS cjson googletest)
+set(THIRD_PARTY_BUILD_EXTERNAL_PROJECTS cjson googletest)
 
 # ExternalProject 用到的几个目录（都由 CMAKE_PRESET 隔离，互不干扰）：
 #
@@ -67,14 +67,14 @@ set(EXTERNAL_CACHE_DIR         ${PROJECT_SOURCE_DIR}/out)
 set(EXTERNAL_PREFIX_DIR        ${EXTERNAL_CACHE_DIR}/external_prefix/${CMAKE_PRESET})
 set(EXTERNAL_BUILD_DIR         ${EXTERNAL_CACHE_DIR}/external_build/${CMAKE_PRESET})
 
-if (THIRD_LIB_TOP_LEVEL)
+if (THIRD_PARTY_BUILD_TOP_LEVEL)
     # 交付路径固定为 release/<preset>（CMakePresets.json 的 installDir 也指向这里）：
     # origin 的 third_party/<preset> 就是这个目录的拷贝。
-    set(_third_lib_default_prefixes
+    set(_third_party_build_default_prefixes
         "C:/Program Files (x86)/${PROJECT_NAME}"
         "C:/Program Files/${PROJECT_NAME}"
         "/usr/local")
-    if (NOT CMAKE_INSTALL_PREFIX OR CMAKE_INSTALL_PREFIX IN_LIST _third_lib_default_prefixes)
+    if (NOT CMAKE_INSTALL_PREFIX OR CMAKE_INSTALL_PREFIX IN_LIST _third_party_build_default_prefixes)
         set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/release/${CMAKE_PRESET}"
             CACHE PATH "Default CMAKE_INSTALL_PREFIX release/${CMAKE_PRESET}" FORCE)
     endif()
@@ -83,14 +83,14 @@ endif()
 # 每个三方仓的安装根：<CMAKE_INSTALL_PREFIX>/<repo>，即 release/<preset>/<repo>（交付物，入库）。
 set(EXTERNAL_INSTALL_DIR        ${CMAKE_INSTALL_PREFIX})
 
-if (THIRD_LIB_TOP_LEVEL)
-    # 生成 <build>/third_lib_build.conf 并打印 configure 摘要（版本、路径、编译器、flags）。
+if (THIRD_PARTY_BUILD_TOP_LEVEL)
+    # 生成 <build>/third_party_build.conf 并打印 configure 摘要（版本、路径、编译器、flags）。
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/configure/configure_summary.cmake)
 endif()
 
 # 三方仓清单 = include 顺序 = 构建顺序；每个文件用 ExternalProject_Add 定义同名 target。
 # 少了这一段，configure 会“成功”但 build 阶段没有任何三方仓目标。
-foreach(third_lib_repo IN LISTS THIRD_LIB_EXTERNAL_PROJECTS)
-    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/external_project/${third_lib_repo}.cmake)
+foreach(third_party_build_repo IN LISTS THIRD_PARTY_BUILD_EXTERNAL_PROJECTS)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/external_project/${third_party_build_repo}.cmake)
 endforeach()
 

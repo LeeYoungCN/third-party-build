@@ -4,7 +4,7 @@
 # 否则 source 会写入错误变量，或把脚本已经算好的值清空。
 
 # 构建配置
-third_lib_version="@THIRD_LIB_VERSION@"
+third_party_build_version="@THIRD_PARTY_BUILD_VERSION@"
 ARCHITECTURE="@ARCHITECTURE@"
 build_config_file="@BUILD_CONFIG_FILE@"
 cmake_preset="@CMAKE_PRESET@"
@@ -14,7 +14,7 @@ cmake_toolchain_file="@CMAKE_TOOLCHAIN_FILE@"
 env_param_file="@ENV_PARAM_FILE@"
 
 # 三方仓
-third_lib_external_projects="@THIRD_LIB_EXTERNAL_PROJECTS@"
+third_party_build_external_projects="@THIRD_PARTY_BUILD_EXTERNAL_PROJECTS@"
 
 # 路径
 project_source_dir="@PROJECT_SOURCE_DIR@"
