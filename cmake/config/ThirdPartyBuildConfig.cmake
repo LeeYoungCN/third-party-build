@@ -15,6 +15,13 @@
 #   target_link_libraries(test PRIVATE GTest::gtest GTest::gtest_main)
 #   target_link_libraries(app  PRIVATE cjson SQLite3::SQLite3)
 #
+#   # sqlite3 默认解析到动态库；要静态链接改用本脚本导出的 imported target：
+#   #   target_link_libraries(app PRIVATE ThirdPartyBuild::sqlite3_static)
+#
+#   # 链了动态库（cjson 全是 dll；sqlite3 默认也是动态库）就需要部署运行时文件：
+#   third_party_build_deploy_runtime_libraries(app)      # 构建后把 dll 拷到 exe 同目录
+#   third_party_build_install_runtime_libraries(bin)     # 安装时把 dll 装到 bin/
+#
 # 路由规则：
 #   1. 定位包根目录：THIRD_PARTY_BUILD_ROOT → CMAKE_THIRD_PARTY_PATH → 本文件位置的上一级；
 #   2. 根目录是多预设父目录（<root>/<preset>/，预设目录名以 _debug/_release 结尾）时，
@@ -28,6 +35,10 @@
 #      find_package 即可（cJSON 的导出文件在构建阶段已被改写成可重定位，见
 #      cmake/external_project/cjson_relocatable.cmake；sqlite3 不发 CMake 包配置，靠 CMake 自带的
 #      FindSQLite3 在前缀路径下找 include/sqlite3.h 与 lib/，所以 find_package 不能带 CONFIG）。
+#      sqlite3 的静态库输出名是 libsqlite3.lib / libsqlite3_static.a，不在 FindSQLite3 的
+#      find_library(NAMES sqlite3 sqlite) 候选里，因此默认命中动态库（导入库 sqlite3.lib /
+#      libsqlite3.dll.a / libsqlite3.so / libsqlite3.dylib）；要静态链接用本脚本导出的
+#      ThirdPartyBuild::sqlite3_static。
 #
 # 可覆盖的输入变量：
 #   THIRD_PARTY_BUILD_ROOT      包根目录（默认由本文件位置推断）
@@ -276,4 +287,118 @@ if (_third_party_build_prefix_paths)
     list(REMOVE_DUPLICATES CMAKE_PREFIX_PATH)
 endif()
 
+# sqlite3 的静态库不在 FindSQLite3 的按名搜索范围内（默认命中动态库），这里单独导出成
+# imported target，供需要静态链接的消费方使用：
+#   target_link_libraries(app PRIVATE ThirdPartyBuild::sqlite3_static)
+set(THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY "")
+if (EXISTS "${THIRD_PARTY_BUILD_ROOT}/sqlite3")
+    foreach(_third_party_build_candidate
+            "${THIRD_PARTY_BUILD_ROOT}/sqlite3/lib/libsqlite3.lib"
+            "${THIRD_PARTY_BUILD_ROOT}/sqlite3/lib/libsqlite3_static.a")
+        if (EXISTS "${_third_party_build_candidate}")
+            set(THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY "${_third_party_build_candidate}")
+        endif()
+    endforeach()
+endif()
+
+if (THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY AND NOT TARGET ThirdPartyBuild::sqlite3_static)
+    add_library(ThirdPartyBuild::sqlite3_static UNKNOWN IMPORTED)
+    set_target_properties(ThirdPartyBuild::sqlite3_static PROPERTIES
+        IMPORTED_LOCATION "${THIRD_PARTY_BUILD_SQLITE3_STATIC_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${THIRD_PARTY_BUILD_ROOT}/sqlite3/include")
+    # 静态链接时 Linux/macOS 需要 dl 与 pthread；Windows 没有额外依赖。
+    if (UNIX)
+        find_package(Threads QUIET)
+        if (TARGET Threads::Threads)
+            set_property(TARGET ThirdPartyBuild::sqlite3_static APPEND PROPERTY
+                INTERFACE_LINK_LIBRARIES Threads::Threads)
+        endif()
+        if (CMAKE_DL_LIBS)
+            set_property(TARGET ThirdPartyBuild::sqlite3_static APPEND PROPERTY
+                INTERFACE_LINK_LIBRARIES ${CMAKE_DL_LIBS})
+        endif()
+    endif()
+endif()
+
 message(STATUS "ThirdPartyBuild: ${THIRD_PARTY_BUILD_ROOT}")
+
+########## 运行时库部署（dll / .so / .dylib）##########
+#
+# cjson 只产出动态库（cjson.dll / libcjson.so / libcjson.dylib），sqlite3 也同时产出动态库，
+# 消费方若链的是动态库，运行时就必须能在 exe 旁边（Windows）或 rpath 上（Linux/macOS）找到它们。
+# 下面这组函数把"哪些文件要部署"集中到接入脚本里，消费方不必自己拼 <preset>/<pkg>/bin 路径：
+#
+#   third_party_build_deploy_runtime_libraries(<target> [<pkg>...])    构建后拷贝（Windows 推荐）
+#   third_party_build_install_runtime_libraries(<destination> [<pkg>...]) 安装时拷贝
+#
+# 不带 <pkg> 时部署当前预设下全部包；只想拷自己链的那些时显式点名，
+# 例如 third_party_build_deploy_runtime_libraries(app cjson)。
+# 只按后缀收集运行时产物（Windows 是 *.dll），不会把同目录的 sqlite3.exe（命令行）或
+# sqlite3.lib / *.a（静态库、导入库）带进去。
+
+# 收集运行时库文件列表，写进 out_var。可选参数包名限定范围。
+function(third_party_build_runtime_libraries out_var)
+    set(_packages "${_third_party_build_package_names}")
+    if (ARGC GREATER 1)
+        set(_packages "${ARGN}")
+    endif()
+
+    set(_libs "")
+    foreach(_pkg IN LISTS _packages)
+        if (NOT EXISTS "${THIRD_PARTY_BUILD_ROOT}/${_pkg}")
+            message(WARNING
+                "ThirdPartyBuild: package [${_pkg}] is not present under [${THIRD_PARTY_BUILD_ROOT}], skipped.")
+            continue()
+        endif()
+
+        if (WIN32)
+            file(GLOB _pkg_libs "${THIRD_PARTY_BUILD_ROOT}/${_pkg}/bin/*.dll")
+        elseif (APPLE)
+            file(GLOB _pkg_libs "${THIRD_PARTY_BUILD_ROOT}/${_pkg}/lib/*.dylib")
+        else()
+            file(GLOB _pkg_libs "${THIRD_PARTY_BUILD_ROOT}/${_pkg}/lib/*.so*")
+        endif()
+        list(APPEND _libs ${_pkg_libs})
+    endforeach()
+
+    if (_libs)
+        list(REMOVE_DUPLICATES _libs)
+    endif()
+    set(${out_var} "${_libs}" PARENT_SCOPE)
+endfunction()
+
+# 构建后把运行时库拷到 target 的输出目录（等价于 app-local 部署）。
+# 只能传本轮 add_executable()/add_library() 建的普通 target，不能传 imported target。
+function(third_party_build_deploy_runtime_libraries target)
+    if (NOT TARGET ${target})
+        message(FATAL_ERROR
+            "third_party_build_deploy_runtime_libraries(): [${target}] is not a target. "
+            "Pass a target created in this directory (imported targets are not supported).")
+    endif()
+
+    third_party_build_runtime_libraries(_libs ${ARGN})
+    if (NOT _libs)
+        return()
+    endif()
+
+    add_custom_command(TARGET ${target}
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${_libs}
+            $<TARGET_FILE_DIR:${target}>
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+        COMMENT "ThirdPartyBuild: copying runtime libraries"
+    )
+endfunction()
+
+# 安装时把运行时库装到 destination（通常是 ${CMAKE_INSTALL_BINDIR}，与 exe 同目录）。
+# CMake 没有"安装目录版的 $<TARGET_FILE_DIR>"，所以目标目录由调用方给出。
+function(third_party_build_install_runtime_libraries destination)
+    third_party_build_runtime_libraries(_libs ${ARGN})
+    if (NOT _libs)
+        return()
+    endif()
+
+    install(FILES ${_libs} DESTINATION "${destination}")
+endfunction()

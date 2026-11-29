@@ -215,6 +215,59 @@ jobs:
             exit 1
           fi
 
+          # sqlite3 还产出动态库和命令行：确认两者都在，并让命令行自报版本
+          # （能跑起来说明静态链接的 exe 正常；动态库存在性单独检查）。
+          sqlite3_cli=""
+          for candidate in \
+              "release/${preset}/sqlite3/bin/sqlite3" \
+              "release/${preset}/sqlite3/bin/sqlite3.exe"; do
+            if [ -f "${candidate}" ]; then
+              sqlite3_cli="${candidate}"
+              break
+            fi
+          done
+          if [ -z "${sqlite3_cli}" ]; then
+            echo "::error::${preset}: sqlite3 CLI missing under release/${preset}/sqlite3/bin"
+            exit 1
+          fi
+          sqlite3_cli_version="$("${sqlite3_cli}" --version | head -1 | awk '{print $1}')"
+          if [ "${sqlite3_cli_version}" != "${sqlite3_pin}" ]; then
+            echo "::error::${preset}: sqlite3 CLI reports ${sqlite3_cli_version} but pin is ${sqlite3_pin}"
+            exit 1
+          fi
+          sqlite3_shared="$(find "release/${preset}/sqlite3" -type f \( -name 'sqlite3.dll' -o -name 'libsqlite3.so*' -o -name 'libsqlite3.dylib' \) | head -1)"
+          if [ -z "${sqlite3_shared}" ]; then
+            echo "::error::${preset}: sqlite3 shared library missing under release/${preset}/sqlite3"
+            exit 1
+          fi
+          echo "  sqlite3 cli:    ${sqlite3_cli} (${sqlite3_cli_version})"
+          echo "  sqlite3 shared: ${sqlite3_shared}"
+
+          # 动态默认的前提是导入库占住 sqlite3 这个名字；静态库必须是改过名的文件。
+          sqlite3_static="$(find "release/${preset}/sqlite3" -type f \( -name 'libsqlite3.lib' -o -name 'libsqlite3_static.a' \) | head -1)"
+          if [ -z "${sqlite3_static}" ]; then
+            echo "::error::${preset}: sqlite3 static library (libsqlite3.lib / libsqlite3_static.a) missing"
+            exit 1
+          fi
+          echo "  sqlite3 static: ${sqlite3_static}"
+          case "${preset}" in
+            msvc_*|win_clang*)
+              # MSVC 上导入库与静态库同名会互相覆盖；lib/sqlite3.lib 必须是导入库，
+              # 里面应出现它转发的 dll 名字（静态库是 .obj 集合，不含这个字符串）。
+              if ! grep -aq "sqlite3.dll" "release/${preset}/sqlite3/lib/sqlite3.lib"; then
+                echo "::error::${preset}: lib/sqlite3.lib is not a sqlite3.dll import library (static library overwrote it)"
+                exit 1
+              fi
+              ;;
+            win_mingw_*)
+              # MinGW 走 libsqlite3.dll.a；find_library 按 .dll.a 优先也会命中动态库。
+              if [ ! -f "release/${preset}/sqlite3/lib/libsqlite3.dll.a" ]; then
+                echo "::error::${preset}: sqlite3 import library libsqlite3.dll.a missing"
+                exit 1
+              fi
+              ;;
+          esac
+
           # cJSON 的导出文件必须是可重定位的：写死绝对 _IMPORT_PREFIX 时，把安装树挪到
           # third_party/ 后 find_package(cJSON CONFIG) 会直接失败（见 cjson_relocatable.cmake）。
           cjson_export="release/${preset}/cjson/lib/cmake/cJSON/cjson.cmake"
@@ -367,10 +420,15 @@ jobs:
               （旧的 `third_lib.cmake` / `ThirdLibConfig.cmake` 不再提供）。
             - **预编译产物不再进 git**：`release/` 已加到 `.gitignore`，请从下面的附件获取压缩包，
               或用 `cmake --preset <preset>` 本地构建。
-            - **新增 sqlite3（3.54.1，静态库）**：压缩包里多了 `sqlite3/`（`include/sqlite3.h` +
-              `lib/sqlite3.lib|libsqlite3.a`）。接入脚本已把该目录加进 `CMAKE_PREFIX_PATH`，
-              消费方用 `find_package(SQLite3 REQUIRED)` 后链 `SQLite3::SQLite3`（CMake 3.14–4.2 只有
-              `SQLite::SQLite3`）。注意 sqlite3 上游不发 CMake 包配置，`find_package` 不能加 `CONFIG`。
+            - **新增 sqlite3（3.54.1）**：压缩包里多了 `sqlite3/`，同时产出动态库、静态库和命令行：
+              `include/sqlite3.h`、`lib/sqlite3.lib|libsqlite3.dll.a|libsqlite3.so*|libsqlite3.dylib`
+              （动态库导入库/共享库，`bin/sqlite3.dll` 在 Windows 的 `bin/` 下）、
+              `lib/libsqlite3.lib|libsqlite3_static.a`（静态库，刻意改名）、`bin/sqlite3[.exe]`（命令行）。
+              接入脚本已把该目录加进 `CMAKE_PREFIX_PATH`，消费方用 `find_package(SQLite3 REQUIRED)` 后链
+              `SQLite3::SQLite3`（CMake 3.14–4.2 只有 `SQLite::SQLite3`），**默认命中动态库**，
+              记得用 `third_party_build_deploy_runtime_libraries()` 部署 dll；要静态链接改用接入脚本
+              导出的 `ThirdPartyBuild::sqlite3_static`。注意 sqlite3 上游不发 CMake 包配置，
+              `find_package` 不能加 `CONFIG`。
 
             ## 附件说明
 

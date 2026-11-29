@@ -37,7 +37,7 @@
 ./script/cmake_tools.sh --preset msvc_x64_debug --clean=install
 ```
 
-产物：`release/<preset>/{cjson,googletest,sqlite3}/{include,lib,bin}`；消费端接入脚本只有一份 `release/cmake/ThirdPartyBuildConfig.cmake`。
+产物：`release/<preset>/{cjson,googletest,sqlite3}/{include,lib,bin}`（sqlite3 同时出静态库、动态库和 `sqlite3` 命令行，见下）；消费端接入脚本只有一份 `release/cmake/ThirdPartyBuildConfig.cmake`。
 `./script/cmake_tools.sh --list` 可以回看某次配置生成的全部参数。
 
 本工程自身没有编译目标，所有编译都发生在 `ExternalProject` 子构建里，
@@ -53,7 +53,7 @@
 | `cmake/configure/configure_summary.cmake` | 生成 `out/build/<preset>/third_party_build.conf` 并打印配置摘要 |
 | `cmake/configure/build_config.conf.in` | 上面生成文件的模板；被 `script/cmake_tools.sh` source 回填参数 |
 | `cmake/toolchains/*.cmake` | 8 个平台工具链（`<os>_<compiler>.cmake`） |
-| `cmake/external_project/*.cmake` | 每个三方仓一个文件：源码目录判断、URL/tag、`CMAKE_ARGS`；cJSON 还多一步 install 后的 `cjson_relocatable.cmake` 改写（上游导出写死构建机路径）；sqlite3 上游没有 CMake 工程，用官方 amalgamation + 仓库内的驱动 `cmake/external_project/sqlite3/CMakeLists.txt` |
+| `cmake/external_project/*.cmake` | 每个三方仓一个文件：源码目录判断、URL/tag、`CMAKE_ARGS`；cJSON 还多一步 install 后的 `cjson_relocatable.cmake` 改写（上游导出写死构建机路径）；sqlite3 上游没有 CMake 工程，用官方 amalgamation + 仓库内的驱动 `cmake/external_project/sqlite3/CMakeLists.txt`（静态库 + 动态库 + `sqlite3` 命令行） |
 | `cmake/config/*.cmake` | 消费端接入脚本的源，只有 `ThirdPartyBuildConfig.cmake`（纯路由：挑预设 + 把 `googletest`/`cjson`/`sqlite3` 的包配置目录加进 `CMAKE_PREFIX_PATH`），由 `script/refresh_config_file.sh` 同步到 `release/cmake/` |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` + `.manifest.json`，打包时注入 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md` |
@@ -180,7 +180,7 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` �
 | --- | --- | --- |
 | cJSON | https://github.com/DaveGamble/cJSON.git | `v1.7.19` |
 | googletest | https://github.com/google/googletest.git | `v1.18.0`（仅 gtest，`BUILD_GMOCK=OFF`） |
-| sqlite3 | https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip | `3.54.1`（官方 amalgamation，静态库；SHA256 钉死在 `sqlite3.cmake`） |
+| sqlite3 | https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip | `3.54.1`（官方 amalgamation；**静态库 + 动态库 + 命令行**，SHA256 钉死在 `sqlite3.cmake`） |
 
 > `utils` 与 `mockcpp` 已移除：本仓只需要维护**有人消费**的库，二者已无消费方。
 >
@@ -190,6 +190,33 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` �
 `code/<repo>/CMakeLists.txt` 存在时直接使用该本地源码目录，不存在时才 `git clone`
 （便于离线/内网改源码调试）。sqlite3 例外：上游没有 CMake 工程，判据是 `code/sqlite3/sqlite3.c`
 （可以是解压后的 amalgamation 包，也可以只放 `sqlite3.c`/`sqlite3.h`），没有时下载上面那个 zip。
+
+### sqlite3 的三个产物
+
+`<preset>/sqlite3/` 下同时产出静态库、动态库和命令行。**默认走动态库**（和 cJSON 一致，符合“预编译分发包”的语义）：
+导入库保持 `sqlite3` 这个名字，静态库刻意改名，保证 `find_package(SQLite3)` 命中动态库。
+
+| 文件 | 是什么 | 用途 |
+| --- | --- | --- |
+| `lib/sqlite3.lib`（MSVC）/ `lib/libsqlite3.dll.a`（MinGW）/ `lib/libsqlite3.so*`、`lib/libsqlite3.dylib` | 动态库的导入库/共享库 | `find_package(SQLite3)` 默认命中它 |
+| `bin/sqlite3.dll`（MSVC/MinGW）/ `lib/libsqlite3.so*`、`lib/libsqlite3.dylib` | 动态库本体 | 运行期需要随 exe 分发（Windows）或用 rpath 找到 |
+| `lib/libsqlite3.lib`（MSVC）/ `lib/libsqlite3_static.a`（MinGW、Linux、macOS） | 静态库 | 要静态链接时用 `ThirdPartyBuild::sqlite3_static` |
+| `bin/sqlite3` / `bin/sqlite3.exe` | SQLite 命令行 | 手工查询 `.db`、验证产物；静态链接，不依赖 dll；没有 `shell.c` 时跳过构建 |
+| `include/sqlite3.h`、`include/sqlite3ext.h` | 头文件 | 静态/动态共用 |
+
+- **默认动态**：`find_package(SQLite3 REQUIRED)` + `SQLite3::SQLite3`，`SQLite3_LIBRARY` 就是导入库
+  `lib/sqlite3.lib`；运行时把 `sqlite3.dll` 部署到 exe 旁边：
+  ```cmake
+  find_package(SQLite3 REQUIRED)
+  target_link_libraries(${PROJECT_NAME} PRIVATE SQLite3::SQLite3)
+  third_party_build_deploy_runtime_libraries(${PROJECT_NAME} sqlite3)   # 构建后拷 dll
+  ```
+- **要静态**：用接入脚本导出的 imported target，静态链接后 exe 不依赖 dll：
+  ```cmake
+  target_link_libraries(${PROJECT_NAME} PRIVATE ThirdPartyBuild::sqlite3_static)
+  ```
+- **命令行**：`<preset>/sqlite3/bin/sqlite3 --version` 应输出 `3.54.1 ...`；打包时 `bin/` 和 `lib/`
+  都会进压缩包与 manifest，运行期不需要额外安装。
 
 ## 消费方一键接入 `cmake/ThirdPartyBuildConfig.cmake`
 
@@ -246,6 +273,11 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
   消费方可以据此做版本闸：`if (ThirdPartyBuild_VERSION VERSION_LESS "1.3") message(FATAL_ERROR ...) endif()`；
   三方包自身版本仍以各包自带 `<Pkg>ConfigVersion.cmake` 为准（sqlite3 例外：没有 `ConfigVersion.cmake`，
   版本只能读 `include/sqlite3.h` 的 `SQLITE_VERSION`）。
+
+- **运行时库部署**：脚本额外提供 `third_party_build_deploy_runtime_libraries(<target> [<pkg>...])`
+  （构建后把 dll 拷到 exe 目录）与 `third_party_build_install_runtime_libraries(<dir> [<pkg>...])`
+  （安装时拷到指定目录）。不带包名 = 当前预设全部包的 dll；只按后缀收集，不会带进
+  `sqlite3.exe`/`.lib`/`.a`。Windows 上链了 cJSON（只有 dll）时基本必用第一行。
 
 ### 消费方顶层接入示例
 

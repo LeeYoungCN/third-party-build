@@ -7,6 +7,183 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-11-29 `FindSQLite3` 按文件名选库：想让谁当默认，就把 `sqlite3` 这个名字给谁
+
+**现象**
+- 最初让静态库叫 `sqlite3`、导入库改名 `sqlite3_import`，`find_package(SQLite3)` 稳定拿到静态库；
+  改需求为“动态默认”后，只把两个 target 的 `OUTPUT_NAME` 对调并不够——MSVC 上两个 target 会在
+  同一目录里都产出 `Release/sqlite3.lib`，`install` 到 `lib/` 后互相覆盖，最终谁是导入库无法保证，
+  而且链接仍会成功，只在运行期缺 dll（`0xc0000135`）。
+
+**根因**
+- CMake 自带的 `FindSQLite3` 是 MODULE 模式，只做
+  `find_library(SQLite3_LIBRARY NAMES sqlite3 sqlite)`：它按**文件名**在 `CMAKE_PREFIX_PATH` 下
+  找 `<prefix>/lib/lib{sqlite3,sqlite}.{lib,a,dll.a,dylib,so}`，完全不看库是静态还是导入库。
+  因此“哪个变体叫 `sqlite3`，哪个就是默认”，而静态库的 `OUTPUT_NAME` 又必须换一个
+  `find_library` 不会拼出来的名字，否则两者在同目录下同名。
+- Unix 上文件名自带 `lib` 前缀，`OUTPUT_NAME libsqlite3` 会变成 `liblibsqlite3.a`，所以改名策略要分平台。
+
+**修复/规避**
+- 驱动工程：动态库 `OUTPUT_NAME sqlite3`（MSVC 导入库 `sqlite3.lib`、MinGW `libsqlite3.dll.a`、
+  Unix `libsqlite3.so`/`libsqlite3.dylib`）；静态库 `OUTPUT_NAME` 条件化——
+  `if (MSVC) "libsqlite3"（→ libsqlite3.lib） else() "sqlite3_static"（→ libsqlite3_static.a）`。
+- 接入脚本 `ThirdPartyBuildConfig.cmake` 探测上述两个静态库路径，导出
+  `ThirdPartyBuild::sqlite3_static`（`IMPORTED_LOCATION` + `INTERFACE_INCLUDE_DIRECTORIES`，
+  Unix 下追加 `Threads::Threads` 与 `${CMAKE_DL_LIBS}`），静态接入不依赖 `find_library` 的命名运气。
+- CI 加断言：MSVC/win_clang 预设上 `grep -aq "sqlite3.dll" lib/sqlite3.lib`——
+  导入库是转发桩、含 dll 名；静态库是 .obj 集合、不含该字符串，被覆盖时立刻报错。
+- 同一个 amalgamation 编静态/动态/CLI 时另有两个坑：`WINDOWS_EXPORT_ALL_SYMBOLS ON` 让 MSVC/MinGW
+  都能导出（不必改官方 `SQLITE_API` 宏）；`install(TARGETS ... RUNTIME/LIBRARY/ARCHIVE DESTINATION)`
+  必须分开写，否则 Windows 的 dll 会被装到 `lib/`。
+
+**验证方式**
+- MSVC（VS 2026 + CMake 4.3.0-rc1）编驱动工程：安装树为 `lib/sqlite3.lib`（67086B，导入库）、
+  `lib/libsqlite3.lib`（3336784B，静态）、`bin/sqlite3.dll`（1116672B）、`bin/sqlite3.exe`
+  （1439744B，`--version` 输出 `3.54.1 ... (64-bit)`）。
+- 临时消费方（VS 2026，`-DCMAKE_BUILD_TYPE=Release`）：`find_package(SQLite3)` 打印
+  `Found SQLite3: .../sqlite3/lib/sqlite3.lib`；`app.exe` 10240B、`dumpbin /dependents` 含
+  `sqlite3.dll`，`third_party_build_deploy_runtime_libraries()` 已把它拷到输出目录，运行输出
+  `sqlite 3.54.1 open=0`；链 `ThirdPartyBuild::sqlite3_static` 的 `app_static.exe` 1105920B、
+  依赖里没有 `sqlite3.dll`，同样输出 `3.54.1`。
+
+**适用范围**
+- MODULE 模式的 `FindSQLite3`（CMake ≥ 3.14 才有该模块）与“同一目录同时放静态库和导入库”的布局；
+  CONFIG 模式的包配置（`IMPORTED_IMPLIB`+`IMPORTED_LOCATION`）不需要这套改名。
+- 命名规则是 Windows-first 的约定：`libsqlite3.lib` 在 MSVC 上才成立；其他平台用
+  `libsqlite3_static.a`，不要照抄成 `libsqlite3.a`（会与共享库/libtool 命名纠缠）。
+
+**关联**
+- `cmake/external_project/sqlite3.cmake`、`cmake/external_project/sqlite3/CMakeLists.txt`、
+  `cmake/config/ThirdPartyBuildConfig.cmake`、`.github/workflows/build-release.yml`；
+  CHANGELOG `[1.3.0]`；上一轮“静态优先”的命名（`sqlite3_import`）已被本条取代。
+
+## 2026-11-29 CMake 没有“安装目录版的 `$<TARGET_FILE_DIR>`”，MODULE 模式的 find_package 也不给 dll 路径
+
+**现象**
+- 想给 `ThirdPartyBuildConfig.cmake` 写一个“构建后拷 dll”和“安装时拷 dll”的辅助函数，
+  希望两者都只传 target：构建侧 `$<TARGET_FILE_DIR:demo>` 能算出来，安装侧却写不出来——
+  没有对应的 `$<TARGET_INSTALL_DIR>` 之类的生成表达式。
+- 同时发现：`$<TARGET_RUNTIME_DLLS:demo>`、`install(TARGETS demo RUNTIME_DEPENDENCIES ...)`
+  在本仓链 `SQLite3::SQLite3` 时什么也拷不到，vcpkg 的 applocal 也不起作用。
+
+**根因**
+- 构建目录是生成器算出来的，所以有生成表达式；安装位置是 `install(TARGETS ... RUNTIME DESTINATION ...)`
+  **声明**的，CMake 不保存这个声明，也没有生成表达式能反查（`$<TARGET_RUNTIME_DLL_DIRS>` 是 3.29 才有，
+  而且给的是构建目录）。
+- `find_package(SQLite3)` 走 MODULE 模式，`FindSQLite3.cmake` 用 `find_library` 找到 `.lib` 后把它设成
+  `IMPORTED_LOCATION`，**不知道 dll 的存在**；`IMPORTED_IMPLIB` 也没有。运行时库相关的链路
+  （`TARGET_RUNTIME_DLLS`、`RUNTIME_DEPENDENCIES`、applocal）都要求 `IMPORTED_IMPLIB`+`IMPORTED_LOCATION`
+  分别指向导入库和 dll，所以对 MODULE 模式的 target 全部失效。
+
+**修复/规避**
+- 部署函数签名接受 target（`third_party_build_deploy_runtime_libraries(<target> [<pkg>...])`），
+  用 `add_custom_command(TARGET ... POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ...)`；
+- 安装函数只能接受目标目录（`third_party_build_install_runtime_libraries(<dir> [<pkg>...])`），
+  让调用方传 `${CMAKE_INSTALL_BINDIR}`，与 `install(TARGETS ... RUNTIME DESTINATION)` 保持同一约定；
+- 部署文件按后缀白名单收集（Windows `bin/*.dll`、Linux `lib/*.so*`、macOS `lib/*.dylib`），
+  不要 `file(GLOB <dir>/*)`：本仓 `<preset>/sqlite3/bin/` 里同时有 `sqlite3.exe`，
+  `lib/` 里同时有 `.lib`/`.a`，通配会一起带走；
+- 想要 `$<TARGET_RUNTIME_DLLS>` 那一套，前提是自造带 `IMPORTED_IMPLIB` + `IMPORTED_LOCATION` 的
+  imported target（即自造包配置），纯 MODULE 路由做不到。
+
+**验证方式**
+- 临时消费方工程（`%TEMP%\tpb-smoke`）include 接入脚本后调用三个函数，MSVC 配置/构建/安装：
+  构建输出目录出现 `cjson.dll`（POST_BUILD 的 `ThirdPartyBuild: copying runtime libraries`），
+  `cmake --install --prefix <inst>` 后 `<inst>/bin/cjson.dll` 存在；
+  `third_party_build_runtime_libraries(_libs)` 与 `(_libs cjson)` 分别返回全量与子集。
+
+**适用范围**
+- 本仓 `cmake/config/ThirdPartyBuildConfig.cmake` 的消费方接入路径；任何用 CMake 自带 MODULE 模式
+  `FindSQLite3`（或类似不提供 dll 信息的 Find 模块）链接动态库的工程。
+- 不适用于自造了 `IMPORTED_IMPLIB`/`IMPORTED_LOCATION` 的包配置（那种情况下标准部署机制可用）；
+  也不改变静态链接场景（无运行期文件）。
+
+**关联**
+- `cmake/config/ThirdPartyBuildConfig.cmake` 的 `third_party_build_runtime_libraries` /
+  `third_party_build_deploy_runtime_libraries` / `third_party_build_install_runtime_libraries`；
+  `docs/usage.md` 的“运行期依赖与 dll 部署”；`README.md` 动态链接示例。
+
+## 2026-11-29 别用 PowerShell 文本管道往返改仓库里的 UTF-8 中文文档
+
+**现象**
+- 为改 README 里两处 `sqlite3.dll` 路径，执行
+  `(Get-Content README.md -Raw) -replace ... | Set-Content README.md -Encoding utf8`，
+  命令本身退出码 0，但 `git diff` 里 **整篇 README 变乱码**（`浜х墿`、`锛?` 之类），
+  且我的 `-replace` 一处都没匹配上（因为读出来的字符串已经是乱码，模式和文本对不上）。
+
+**根因**
+- 本机 `pwsh` 读无 BOM 的 UTF-8 文件时按本地 ANSI 代码页解码（中文 Windows 为 GBK/936），
+  写回时又按 UTF-8 编码 → 每个汉字被二次编码，整文件被破坏；
+  匹配失败是同一个原因（源字符串已是乱码），所以“替换没生效”本身就是个危险信号。
+- 用 `read`/`edit`/`write` 工具走的是 UTF-8，不存在这个问题。
+
+**修复/规避**
+- 已经写坏时：`git checkout -- <file>` 还原（前提是坏文件里没有别的未提交改动），再用 `edit` 重做。
+- 改中文文档一律用 `read` + `edit`（定点替换），不要用 `Get-Content -Raw | -replace | Set-Content`。
+- 非要用 PowerShell 全文改，先 `[System.IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)`、
+  写完再用 `-Encoding utf8NoBOM`（PS 7）或 `[System.IO.File]::WriteAllText($p, $t, (New-Object Text.UTF8Encoding $false))`，
+  并在 `git diff` 里确认没有整篇变动。
+
+**验证方式**
+- `git diff --stat` 里 README 只有预期行数变化；再用
+  `[System.IO.File]::ReadAllText($f)` 检查不含 `U+FFFD`（本次 6 个改动文件均 ok）。
+
+**适用范围**
+- 所有含中文/非 ASCII 的仓库文档与源码（本仓 README/usage/lessons/CHANGELOG 都是 UTF-8 无 BOM）。
+- 纯 ASCII 文件不受影响；不影响 `edit` 工具与 git 本身。
+
+**关联**
+- 触发文件：`README.md`（已还原并重做）；同类风险文件：`docs/usage.md`、`docs/lessons.md`、`CHANGELOG.md`。
+
+## 2026-11-29 同一个 amalgamation 要同时出静态库、动态库和命令行时的三个坑
+
+**现象**
+- 需求从「sqlite3 只出静态库」变成「静态 + 动态 + `sqlite3` 命令行」，三个产物装在同一个
+  `<preset>/sqlite3/` 下；如果静态库和动态库的导入库都叫 `sqlite3.lib`，`find_package(SQLite3)`
+  可能命中导入库，静态链接的消费方运行时报缺 `sqlite3.dll`。
+- 没有 `sqlite3.c`、只有完整源码树的 `sqlite-src-<ver>` 时，驱动工程编不出东西（源码树要跑
+  `tool/mksqlite3c.tcl` 生成 amalgamation，依赖 Tcl）。
+
+**根因**
+- CMake 自带 `FindSQLite3` 用 `find_library(NAMES sqlite3 sqlite)` 按**文件名**找库，不区分静态/动态；
+  Windows 上静态库与导入库默认同名 `sqlite3.lib`，由目录顺序决定命中谁。
+- MSVC 下 dll 默认不导出符号（需要 `__declspec(dllexport)` 或 .def）；官方 sqlite3.c 的导出宏
+  `SQLITE_API` 默认是空，直接编 dll 会得到没有导出的空壳。
+- `ExternalProject` 的 `INSTALL_COMMAND` 按 target 类型装到 `RUNTIME`(bin)/`LIBRARY`(lib)/`ARCHIVE`(lib)
+  三个目录，Windows 的 dll 属于 RUNTIME，导入库属于 ARCHIVE，写错 DESTINATION 会让 dll 落进 lib 或丢失。
+
+**修复/规避**
+- 静态库 target 名与输出名保持 `sqlite3`；动态库用独立 target `sqlite3_shared`，并设
+  `set_target_properties(... OUTPUT_NAME sqlite3 ARCHIVE_OUTPUT_NAME sqlite3_import)`，
+  导入库因此叫 `sqlite3_import.lib`，`FindSQLite3` 只会命中静态库（静态优先，符合预期）。
+- 动态库用 `WINDOWS_EXPORT_ALL_SYMBOLS ON` 让 CMake 从目标文件自动生成导出表，MSVC/MinGW 通用，
+  比手写 `SQLITE_API=__declspec(dllexport)` 或 .def 简单，也不会污染头文件语义。
+- 命令行 `sqlite3_shell` 链**静态库** `sqlite3`（不是 `sqlite3_shared`），这样 exe 不依赖 dll，
+  可直接拷到别的机器验证；源码目录没 `shell.c` 时 `if (EXISTS ...)` 跳过并打 STATUS，不报错。
+- 安装用一份 `install(TARGETS ${_sqlite3_install_targets} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})`，
+  让 CMake 按 target 类型各归其位，不要在驱动工程里手写 `install(FILES ...dll)`。
+- 完整源码树（`sqlite-src-*`）不能当 amalgamation 用：本仓判据仍是 `code/sqlite3/sqlite3.c`，
+  要固定版本就拿官方 `sqlite-amalgamation-<code>.zip`（含 `shell.c`）。
+
+**验证方式**
+- MSVC Release 实测：`install/lib/sqlite3.lib`(3.3MB)、`install/lib/sqlite3_import.lib`(67KB)、
+  `install/bin/sqlite3.dll`(1.1MB)、`install/bin/sqlite3.exe`(1.4MB)；`dumpbin /exports sqlite3.dll`
+  能看到 `sqlite3_open/exec/close/libversion`；`sqlite3.exe --version` 输出 `3.54.1 ...`。
+- 两个临时消费方工程：`find_package(SQLite3)` 的 `SQLite3_LIBRARY` 指向静态 `sqlite3.lib` 且 exe 脱离
+  `sqlite3.dll` 能跑；显式链 `sqlite3_import.lib` + 拷 dll 后也能跑，二者都打印 `3.54.1`。
+
+**适用范围**
+- 适用于「上游只发 amalgamation/单文件源码、但要同时提供静态库、动态库与 CLI」的接入
+  （sqlite3、zlib 类单文件库同理）；不适用于上游自带 CMake 工程且已提供 target 的库（cJSON/googletest）。
+- `WINDOWS_EXPORT_ALL_SYMBOLS` 只解决导出，不解决 ABI：MSVC 的 `/MD` 与 `/MDd` 仍不能混，沿用本仓预设分族。
+- macOS/Linux 未在本机实测（只验证了文件布局逻辑），首次 CI 跑通前视为待确认。
+
+**关联**
+- 提交：`feat: sqlite3 同时产出静态库、动态库与命令行`
+- 文件：`cmake/external_project/sqlite3/CMakeLists.txt`、`docs/usage.md` FAQ 13、
+  `.github/workflows/build-release.yml` 的产物版本闸。
+
 ## 2026-11-29 给没有 CMake 工程的上游（sqlite3 amalgamation）套 ExternalProject 的四个坑
 
 **现象**
