@@ -181,14 +181,15 @@ function read_package_version() {
 
 # 读 <pkg>/include/<header> 里的版本宏，例如 sqlite3.h 的 `#define SQLITE_VERSION        "3.54.1"`。
 # 注意宏名与值之间是对齐用的多个空格，不能用 `#define <MACRO> "` 这种单空格模式；
-# 上游不发 CMake 包配置（没有 XxxConfigVersion.cmake）时用它兜底；读不到返回 unknown。
+# 用 -E（而不是 BRE 的 \+）：macOS 自带 BSD sed 不认 BRE 里的 `\+`。
+# 读取失败返回 unknown。
 function read_header_version() {
     local header_file="${1}"
     local macro="${2}"
     local version=""
 
     if [ -n "${header_file}" ] && [ -f "${header_file}" ] && [ -n "${macro}" ]; then
-        version="$(sed -n "s/^#[[:space:]]*define[[:space:]]\+${macro}[[:space:]]\+\"\([^\"]*\)\".*/\1/p" "${header_file}" | head -1)"
+        version="$(sed -E -n "s/^#[[:space:]]*define[[:space:]]+${macro}[[:space:]]+\"([^\"]*)\".*/\1/p" "${header_file}" | head -1)"
     fi
     if [ -z "${version}" ]; then
         version="unknown"

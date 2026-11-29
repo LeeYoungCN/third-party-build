@@ -194,10 +194,11 @@ jobs:
           cjson_pin="${cjson_pin#v}"
           gtest_actual="$(sed -n 's/.*PACKAGE_VERSION "\([^"]*\)".*/\1/p' "release/${preset}/googletest/lib/cmake/GTest/GTestConfigVersion.cmake" | head -1)"
           cjson_actual="$(sed -n 's/.*PACKAGE_VERSION "\([^"]*\)".*/\1/p' "release/${preset}/cjson/lib/cmake/cJSON/cJSONConfigVersion.cmake" | head -1)"
-          # sqlite3 没有 CMake 包配置（上游不发），版本从安装出来的 sqlite3.h 里取。
+          # sqlite3 的版本从安装出来的 sqlite3.h 里取。
           # 注意 `#define SQLITE_VERSION        "3.54.1"` 中间是对齐空格，模式里用 [[:space:]]+。
+          # 用 -E（而不是 BRE 的 \+）：macOS 自带 BSD sed 不认 BRE 里的 `\+`，会把 `\+` 当字面加号。
           sqlite3_pin="$(sed -n 's/^set(SQLITE3_VERSION "\(.*\)")/\1/p' cmake/external_project/sqlite3.cmake | head -1)"
-          sqlite3_actual="$(sed -n 's/^#[[:space:]]*define[[:space:]]\+SQLITE_VERSION[[:space:]]\+\"\([^"]*\)\".*/\1/p' "release/${preset}/sqlite3/include/sqlite3.h" | head -1)"
+          sqlite3_actual="$(sed -E -n 's/^#[[:space:]]*define[[:space:]]+SQLITE_VERSION[[:space:]]+"([^"]*)".*/\1/p' "release/${preset}/sqlite3/include/sqlite3.h" | head -1)"
           echo "preset=${preset}"
           echo "  googletest: pin=${gtest_pin} artifact=${gtest_actual}"
           echo "  cjson:      pin=${cjson_pin} artifact=${cjson_actual}"
@@ -235,7 +236,8 @@ jobs:
             echo "::error::${preset}: sqlite3 CLI reports ${sqlite3_cli_version} but pin is ${sqlite3_pin}"
             exit 1
           fi
-          sqlite3_shared="$(find "release/${preset}/sqlite3" -type f \( -name 'sqlite3.dll' -o -name 'libsqlite3.so*' -o -name 'libsqlite3.dylib' \) | head -1)"
+          # MinGW 的 CMake 给 DLL 加 lib 前缀（bin/libsqlite3.dll），所以这里也要认。
+          sqlite3_shared="$(find "release/${preset}/sqlite3" -type f \( -name 'sqlite3.dll' -o -name 'libsqlite3.dll' -o -name 'libsqlite3.so*' -o -name 'libsqlite3.dylib' \) | head -1)"
           if [ -z "${sqlite3_shared}" ]; then
             echo "::error::${preset}: sqlite3 shared library missing under release/${preset}/sqlite3"
             exit 1

@@ -7,6 +7,47 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-11-29 跨平台 CI 三类坑：BSD sed 的 `\+`、MinGW 的 `lib` 前缀、`shell.c` 的 libm
+
+**现象**
+- v1.3.0 首次 tag 构建（run #28/#29）三个 job 失败，但报错都不指向真正的原因：
+  - `darwin_clang_release`：`sqlite3 artifacts are missing but pin is 3.54.1`；
+  - `win_mingw_release`：`sqlite3 shared library missing under release/win_mingw_release/sqlite3`；
+  - `linux_clang_release`：Build 步骤 exit 2（clang 可用、gcc 的 `linux_gnu` 同轮通过）。
+
+**根因**
+- macOS 自带 BSD sed 不支持 BRE 里的 GNU 扩展 `\+`（当字面加号处理），
+  `sed -n 's/...[[:space:]]\+...[[:space:]]\+\"\([^"]*\)\"...'` 匹配失败、版本变量为空；
+  `script/package.sh` 的 `read_header_version()` 用同一写法，会让 manifest 写出 `"sqlite3": "unknown"`。
+- CMake 在 MinGW 下给共享库加 `lib` 前缀，DLL 实际是 `bin/libsqlite3.dll`（导入库 `lib/libsqlite3.dll.a`），
+  而 CI 的存在性检查只按 `sqlite3.dll` 找。
+- `shell.c` 的 `.diskused`/`.series` 用到 `ceil()/floor()`，Linux 上必须显式链 libm；clang 保留 libm
+  调用必挂，gcc 可能内联掉而侥幸通过——所以“同一个 job 的 gcc 过了”不能证明没问题。
+
+**修复/规避**
+- 跨平台脚本里的正则统一用 `sed -E`（ERE），不用 BRE 的 `\+` / `\{1,\}` 写法；
+  改完用 `sed --posix` 复现 BSD 行为做验证。
+- 检查跨平台产物名时按平台白名单列全（Windows: `sqlite3.dll` + `libsqlite3.dll`；MinGW 导入库
+  `libsqlite3.dll.a`；Linux `libsqlite3.so*`；macOS `libsqlite3.dylib`）。
+- 给 CLI 补链接：`if (UNIX AND NOT APPLE) target_link_libraries(sqlite3_shell PRIVATE m) endif()`
+  （macOS 的 libm 在 libSystem 里、MinGW 走 msvcrt）。
+
+**验证方式**
+- `sed --posix -n '...\+...'` 输出空、`sed -E -n '...[[:space:]]+...'` 输出 `3.54.1`（本机 WSL 实测）。
+- 本机 WSL（Ubuntu 24.04 + clang 22.1.6 / gcc 13.3）直接 configure/build `cmake/external_project/sqlite3`，
+  修复前 clang 报 `undefined reference to 'ceil'`，修复后 `bin/sqlite3 --version` 输出 `3.54.1 ...`。
+- MinGW 命名用本机已有产物佐证：`release/win_mingw_release/sqlite3/bin/libsqlite3.dll`。
+
+**适用范围**
+- 所有在 macOS/Linux 上跑同一份 bash 脚本的 CI；只跑 Windows MSVC 的流程不涉及 sed 差异。
+- 产物名检查只在同时发布多个平台的包时需要；单一平台可以省掉白名单。
+- libm 只对“链接 `shell.c` 这类用到数学函数的 CLI”成立；sqlite3 静态库/动态库本身不需要 `m`。
+
+**关联**
+- `.github/workflows/build-release.yml`（sqlite3 版本提取、共享库存在性检查）、
+  `script/package.sh`（`read_header_version()`）、`cmake/external_project/sqlite3/CMakeLists.txt`
+  （`sqlite3_shell` 链接 libm）。
+
 ## 2026-11-29 ExternalProject 的 build/prefix/stamp 必须同生共死，也别和本工程 build 混放
 
 **现象**

@@ -69,6 +69,14 @@ CI 会校验 tag 与版本号一致。
 
 ### 修复
 
+- 跨平台 CI 的三处失败（v1.3.0 首次 tag 构建暴露）：
+  - macOS 自带 BSD sed 不认 BRE 里的 `\+`（GNU 扩展），sqlite3 版本提取结果为空。`Verify pinned
+    dependency versions` 与 `script/package.sh` 的 `read_header_version()` 都改用 `sed -E`
+    （ERE 的 `[[:space:]]+`），否则 macOS 上 manifest 还会写出 `"sqlite3": "unknown"`。
+  - MinGW 的 CMake 给 DLL 加 `lib` 前缀，实际产物是 `bin/libsqlite3.dll`；共享库存在性检查补上
+    这个文件名（导入库 `lib/libsqlite3.dll.a` 的检查原本就是对的）。
+  - Linux 上 `shell.c` 用到 `ceil()`/`floor()`，需要 libm：`sqlite3_shell` 在非 Apple 的 UNIX 上
+    补链 `m`（macOS 的 libm 在 libSystem 里、MinGW 走 msvcrt，都不需要）。
 - MSVC 下并行构建 sqlite3 时偶发 `LNK1201: 写入程序数据库 sqlite3.pdb 时出错`：动态库与命令行
   都叫 `sqlite3`（产物 `bin/sqlite3.dll` / `bin/sqlite3.exe`），CMake 默认把链接 PDB 也命名成
   `<OUTPUT_NAME>.pdb`，两个 target 在同一构建目录里抢同名 pdb。现在给它们显式设置

@@ -108,12 +108,17 @@ else()
 endif()
 
 # Linux 上 sqlite3 用到 dlopen 与 pthread（加载扩展 / 串行化模式），静态库与可执行文件都要带上。
+# shell.c 还用到 ceil()/floor()（.diskused、.series 命令），Linux 需要显式链 libm；
+# macOS 的 libm 在 libSystem 里、MinGW 走 msvcrt，都不需要单独加。
 if (UNIX)
     find_package(Threads REQUIRED)
     target_link_libraries(sqlite3 INTERFACE ${CMAKE_DL_LIBS} Threads::Threads)
     target_link_libraries(sqlite3_shared PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
     if (TARGET sqlite3_shell)
         target_link_libraries(sqlite3_shell PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+        if (NOT APPLE)
+            target_link_libraries(sqlite3_shell PRIVATE m)
+        endif()
     endif()
 endif()
 
