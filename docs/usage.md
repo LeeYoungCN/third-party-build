@@ -1,7 +1,7 @@
 # ThirdPartyBuild 使用说明
 
 ThirdPartyBuild 是一个**通用的预编译第三方库分发仓库**（不绑定任何消费方）：
-用 `ExternalProject` 按预设克隆/编译 `cjson`、`googletest`，把结果安装到 `release/<preset>/`；
+用 `ExternalProject` 按预设克隆/编译 `cjson`、`googletest`、`sqlite3`，把结果安装到 `release/<preset>/`；
 任何 CMake 工程拿到这个目录即可直接 `find_package` 链接，不需要自己下载或编译三方库。
 任何 CMake 工程都可以把 `release/` 拷进自己的 `third_party/`（或做成目录联接）来消费，
 见「4. 消费方接入」。
@@ -24,12 +24,15 @@ release/
 │   │   ├── bin/cjson.dll               # Windows（Linux/macOS 为 libcjson.so*）
 │   │   ├── include/cjson/cJSON.h
 │   │   └── lib/cjson.lib               # MinGW 为 libcjson.dll.a
-│   └── googletest/
-│       ├── include/gtest/...
-│       └── lib/gtest.lib, gtest_main.lib, lib/cmake/GTest/GTestConfig.cmake
+│   ├── googletest/
+│   │   ├── include/gtest/...
+│   │   └── lib/gtest.lib, gtest_main.lib, lib/cmake/GTest/GTestConfig.cmake
+│   └── sqlite3/                        # 静态库，没有 dll/so
+│       ├── include/sqlite3.h, sqlite3ext.h
+│       └── lib/sqlite3.lib             # MinGW/Linux/macOS 为 libsqlite3.a
 └── cmake/
     └── ThirdPartyBuildConfig.cmake                 # 消费方入口（见第 4 节）：只做路由
-                                        # 挑预设 + 把 googletest/cjson 的包配置目录加进 CMAKE_PREFIX_PATH
+                                        # 挑预设 + 把 googletest/cjson/sqlite3 的包配置目录加进 CMAKE_PREFIX_PATH
 ```
 
 `release/<preset>/` 是**本地构建产物，不进 git**（`.gitignore` 已忽略整个 `release/`）；
@@ -112,6 +115,9 @@ git clone https://github.com/google/googletest.git code/googletest
 ./script/cmake_tools.sh --preset msvc_x64_debug --configure --build --install
 ```
 
+sqlite3 是例外：上游没有 CMake 工程，判据是 `code/sqlite3/sqlite3.c`（解压后的 amalgamation 包，
+或只放 `sqlite3.c`/`sqlite3.h`），没有时才下载官方 `sqlite-amalgamation-*.zip`。
+
 `code/` 已 gitignore；删除该目录后下次配置就回到"从 git 克隆"。
 
 ### 改三方库版本
@@ -122,6 +128,12 @@ git clone https://github.com/google/googletest.git code/googletest
 | --- | --- | --- |
 | cJSON | `v1.7.19` | `cmake/external_project/cjson.cmake` |
 | googletest | `v1.18.0`（`BUILD_GMOCK=OFF`，只装 gtest） | `cmake/external_project/googletest.cmake` |
+| sqlite3 | `3.54.1`（amalgamation `3540100`，静态库） | `cmake/external_project/sqlite3.cmake` |
+
+sqlite3 上游没有语义化 tag，版本写在 `SQLITE3_VERSION`，下载文件名由
+`SQLITE3_AMALGAMATION_CODE`（3.54.1 → 3540100）决定，改版本时两者要同步；
+`SQLITE3_URL_HASH` 是**自己算的 SHA256**（sqlite.org 只发布 SHA3-256，而 `URL_HASH` 不支持 SHA3），
+换包后必须重算，否则下载阶段直接校验失败。
 
 改完重新 `--configure --build --install` 该预设，然后按第 3、5 节刷新/打包。
 
@@ -155,7 +167,7 @@ mkdir -p ../my_project/third_party/cmake
 cp -a release/cmake/ThirdPartyBuildConfig.cmake ../my_project/third_party/cmake/
 
 # 方式 2：从 GitHub Release 下载压缩包（自带 cmake/ThirdPartyBuildConfig.cmake 与 USAGE.md）
-unzip ThirdPartyBuild-<preset>-v1.2.0.zip -d ../my_project/third_party/<preset>
+unzip ThirdPartyBuild-<preset>-v1.3.0.zip -d ../my_project/third_party/<preset>
 ```
 
 ---
@@ -180,16 +192,19 @@ include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
 
 find_package(cJSON CONFIG REQUIRED)        # → cjson
 find_package(GTest CONFIG REQUIRED)        # → GTest::gtest / GTest::gtest_main
+find_package(SQLite3 REQUIRED)             # → SQLite3::SQLite3（CMake < 4.3 为 SQLite::SQLite3），注意不加 CONFIG
 
 add_executable(demo main.cpp)
-target_link_libraries(demo PRIVATE cjson)
+target_link_libraries(demo PRIVATE cjson SQLite3::SQLite3)
 
 add_executable(demo_test test.cpp)
 target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 ```
 
-> `ThirdPartyBuildConfig.cmake` 只做两件事：挑出预设目录、把 `<preset>/googletest` 与 `<preset>/cjson`
-> 加进 `CMAKE_PREFIX_PATH`。之后的 `find_package` 用的都是两个库**自带**的 CMake 包配置。
+> `ThirdPartyBuildConfig.cmake` 只做两件事：挑出预设目录、把 `<preset>/googletest`、`<preset>/cjson`
+> 与 `<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH`。之后的 `find_package` 用的都是各库的接入方式：
+> googletest/cJSON 用它们**自带**的 CMake 包配置，sqlite3 用 CMake 自带的 MODULE 模式 `FindSQLite3`
+> （前缀路径下的 `include/sqlite3.h` + `lib/`），所以 `find_package(SQLite3)` 不能带 `CONFIG`。
 >
 > 前提：`${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake` 必须存在。本仓只有一份
 > `release/cmake/ThirdPartyBuildConfig.cmake`（由 `script/refresh_config_file.sh` 生成）；同步给消费方时
@@ -201,6 +216,7 @@ target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 | --- | --- | --- |
 | `cjson` | `cjson/lib/cmake/cJSON/` | cJSON 上游导出；构建阶段已改写为可重定位（`IMPORTED_IMPLIB`/`IMPORTED_LOCATION` 按自身位置推导） |
 | `GTest::gtest` / `GTest::gtest_main` | `googletest/lib/cmake/GTest/` | googletest 自带 `GTestConfig.cmake`，本身可重定位 |
+| `SQLite3::SQLite3`（CMake ≥ 4.3）/ `SQLite::SQLite3` | CMake 自带 `FindSQLite3` | sqlite3 上游不发 CMake 包配置，只有 lib 与头文件；`SQLite::SQLite3` 在 CMake 4.3 起标记为 deprecated |
 
 include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，不需要额外 `include_directories()` / `link_directories()`。
 
@@ -256,11 +272,12 @@ include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，�
 - 脚本暴露 ThirdPartyBuild 自身版本 `ThirdPartyBuild_VERSION`（`THIRD_PARTY_BUILD_VERSION` 同值），生成时从
   `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 填入。需要版本闸时：
   ```cmake
-  if (ThirdPartyBuild_VERSION VERSION_LESS "1.2")
-      message(FATAL_ERROR "需要 ThirdPartyBuild >= 1.2，当前 ${ThirdPartyBuild_VERSION}")
+  if (ThirdPartyBuild_VERSION VERSION_LESS "1.3")
+      message(FATAL_ERROR "需要 ThirdPartyBuild >= 1.3，当前 ${ThirdPartyBuild_VERSION}")
   endif()
   ```
-  三方包（googletest/cJSON）的版本仍以各自 `<Pkg>ConfigVersion.cmake` 为准，脚本不重复记录。
+  三方包（googletest/cJSON）的版本仍以各自 `<Pkg>ConfigVersion.cmake` 为准，脚本不重复记录；
+  sqlite3 没有 `ConfigVersion.cmake`，版本只能读 `sqlite3/include/sqlite3.h` 的 `SQLITE_VERSION`。
 - 注意：脚本选的是“同名预设”，**不会**替消费方切换编译器；用 MSVC 配置却指向 `win_mingw_release`
   时，`.dll.a` 与 `.lib` 的命名差异会让 `find_package` 找不到库（报错会指出预设与编译器不匹配）。
 - 只想 vendored **单个**预设目录（例如只拷 `release/msvc_x64_release/` 过去）时，
@@ -268,7 +285,7 @@ include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，�
   要么把 `release/cmake/ThirdPartyBuildConfig.cmake` 一起拷进该目录的 `cmake/`（压缩包就是这么做的），
   要么不用接入脚本，直接两行：
   ```cmake
-  list(APPEND CMAKE_PREFIX_PATH "${PRESET_DIR}/googletest" "${PRESET_DIR}/cjson")
+  list(APPEND CMAKE_PREFIX_PATH "${PRESET_DIR}/googletest" "${PRESET_DIR}/cjson" "${PRESET_DIR}/sqlite3")
   ```
 
 ### 消费方顶层接入示例
@@ -308,6 +325,9 @@ add_custom_command(TARGET demo POST_BUILD
             $<TARGET_FILE:cjson> $<TARGET_FILE_DIR:demo>)
 ```
 
+`sqlite3` 是**静态库**，没有运行期文件要拷（也不存在 `SQLITE_VERSION` 与 so 版本对不上的问题）；
+googletest 同样只有静态库。
+
 ---
 
 ## 5. 打包与发布
@@ -316,12 +336,12 @@ add_custom_command(TARGET demo POST_BUILD
 
 ```bash
 ./script/package.sh --preset win_mingw_debug
-# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION（当前 1.2.0）：
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.2.0.zip
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.2.0.manifest.json
+# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION（当前 1.3.0）：
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.3.0.zip
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.3.0.manifest.json
 
-./script/package.sh --preset win_mingw_debug --tag v1.2.0-rc1   # 显式覆盖
+./script/package.sh --preset win_mingw_debug --tag v1.3.0-rc1   # 显式覆盖
 ```
 
 Linux / macOS 生成 `.tar.gz`。压缩包内容 = `release/<preset>/` 全部文件 + 本文（`USAGE.md`），
@@ -329,8 +349,8 @@ Linux / macOS 生成 `.tar.gz`。压缩包内容 = `release/<preset>/` 全部文
 解压到 `third_party/<preset>` 即可直接使用：
 
 ```bash
-unzip ThirdPartyBuild-win_mingw_debug-v1.2.0.zip -d ../my_project/third_party/win_mingw_debug
-sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256
+unzip ThirdPartyBuild-win_mingw_debug-v1.3.0.zip -d ../my_project/third_party/win_mingw_debug
+sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256
 # manifest: 各三方包版本 + archive SHA256 + lib/bin 逐文件 SHA256
 ```
 
@@ -370,16 +390,17 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256
   cmake --build --preset win_clang_msvc_release_build
   ```
 - **产物版本闸**：每个构建 job 在 install 后校验 `GTestConfigVersion.cmake` /
-  `cJSONConfigVersion.cmake` 的 `PACKAGE_VERSION` 与 `cmake/external_project/*.cmake`
-  的 pin 一致；打包后再跑 `Verify manifest against pins`，直接复核 manifest 里记录的版本，
+  `cJSONConfigVersion.cmake` 的 `PACKAGE_VERSION` 与 `cmake/external_project/*.cmake` 的 pin 一致，
+  sqlite3 则比对 `sqlite3/include/sqlite3.h` 里的 `SQLITE_VERSION` 与 `SQLITE3_VERSION`；
+  打包后再跑 `Verify manifest against pins`，直接复核 manifest 里记录的版本，
   不一致直接失败（避免打出带着旧版本的包）。
 
 发布：
 
 ```bash
 # 先改 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION，更新 CHANGELOG.md，再打同名 tag
-git tag v1.2.0
-git push origin v1.2.0     # 完成后 Release 附件是 10 个包
+git tag v1.3.0
+git push origin v1.3.0     # 完成后 Release 附件是 10 个包
                            # + 各自 .sha256 与 .manifest.json，外加汇总的 SHA256SUMS.txt
 ```
 
@@ -387,15 +408,15 @@ git push origin v1.2.0     # 完成后 Release 附件是 10 个包
 
 ```bash
 ./script/git_oper.sh push master            # 推本地 master
-./script/git_oper.sh push v1.2.0            # 推 tag（远端已有同名 tag 会失败）
-./script/git_oper.sh push v1.2.0 -f         # = git push -f origin v1.2.0，tag 改指后重推
+./script/git_oper.sh push v1.3.0            # 推 tag（远端已有同名 tag 会失败）
+./script/git_oper.sh push v1.3.0 -f         # = git push -f origin v1.3.0，tag 改指后重推
 ./script/git_oper.sh fetch --tags           # 把远端 tag 同步到本地（含被改写的）
 ./script/git_oper.sh pull master            # 拉远端 master 并 rebase
 ./script/git_oper.sh list                   # 看本地分支/tag
 ```
 
-CI 会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.2.0` ↔ `1.2.0`），不一致直接失败；
-包名与 tag 完全一致：`ThirdPartyBuild-<preset>-v1.2.0.zip`。
+CI 会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` ↔ `1.3.0`），不一致直接失败；
+包名与 tag 完全一致：`ThirdPartyBuild-<preset>-v1.3.0.zip`。
 
 **产物不回写仓库**：`release/` 已 gitignore，CI 没有 `publish` job。master push 只验证能构建
 并上传 artifact；推 tag 只发 Release（包 + `.sha256` + `.manifest.json` + `SHA256SUMS.txt`）。
@@ -447,7 +468,8 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 否则 CMake 认为你没给下载方式。仓库已修正，若自行改动注意保留。
 
 **6）第一次配置创建了空的 `code/<repo>/` 后行为异常**
-判据是 `code/<repo>/CMakeLists.txt` 是否存在，不是目录是否存在。
+判据是 `code/<repo>/CMakeLists.txt` 是否存在，不是目录是否存在（sqlite3 例外：判据是
+`code/sqlite3/sqlite3.c`，因为上游没有 CMake 工程）。
 
 **7）`ThirdPartyBuild: cjson 库里没有可链接的库文件`**
 多半是**预设与消费方编译器不匹配**：找库用的后缀由消费方编译器决定
@@ -468,6 +490,17 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 脚本按消费方编译器与构建类型推断；要覆盖就 `-DTHIRD_PARTY_BUILD_PRESET=<preset>`。
 消费方的 `CMAKE_PRESET` 不参与选择（它的命名与构建类型未必和 ThirdPartyBuild 一致）。
 
+**11）`find_package(SQLite3)` 找不到 / 报 could not find a package configuration file**
+去掉 `CONFIG`：sqlite3 上游不发 CMake 包配置，只有一个 `include/sqlite3.h` 与静态库，
+只能走 CMake 自带的 `FindSQLite3`（MODULE 模式）。另外 `find_package` 要在 include 接入脚本之后，
+否则 `CMAKE_PREFIX_PATH` 里还没有 `<preset>/sqlite3`。CMake 4.3 起新 target 名是
+`SQLite3::SQLite3`，`SQLite::SQLite3` 仍存在但标记 deprecated。
+
+**12）sqlite3 下载失败：`URL_HASH mismatch`**
+`sqlite3.cmake` 里的 `SQLITE3_URL_HASH` 是对官方 amalgamation 自己算的 SHA256
+（sqlite.org 只发布 SHA3-256）。改了 `SQLITE3_VERSION` 或 `SQLITE3_AMALGAMATION_CODE` 后必须重算，
+否则一律在这里失败；离线环境可把 `sqlite3.c`/`sqlite3.h` 放进 `code/sqlite3/` 走本地源码分支。
+
 ---
 
 ## 7. 目录与文档索引
@@ -479,14 +512,14 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | `cmake/preset_info.cmake` | 由编译器/系统推断 `CMAKE_PRESET`（目录/产物命名唯一来源） |
 | `cmake/configure/configure_summary.cmake` | 生成 `out/build/<preset>/third_party_build.conf` 并打印摘要 |
 | `cmake/toolchains/*.cmake` | 8 个平台工具链（`<os>_<compiler>.cmake`） |
-| `cmake/external_project/*.cmake` | 每个三方仓一个文件：本地源码判断、URL/tag、`CMAKE_ARGS` |
+| `cmake/external_project/*.cmake` | 每个三方仓一个文件：本地源码判断、URL/tag、`CMAKE_ARGS`；sqlite3 另带驱动目录 `cmake/external_project/sqlite3/CMakeLists.txt` |
 | `cmake/config/*.cmake` | 消费端接入脚本的源（`ThirdPartyBuildConfig.cmake`），由 `refresh_config_file.sh` 同步到 `release/cmake/` |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256` + `.manifest.json`（打包时注入 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md`） |
 | `script/refresh_config_file.sh` | 在 `release/cmake/` 维护唯一一份接入脚本，并清理旧的每预设副本 |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量（CI 用 clang-cl，不需要） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；仅网络类错误自动重试 |
-| `release/<preset>/` | 本地构建产物（**不进 git**）：只有 `cjson/`、`googletest/` |
+| `release/<preset>/` | 本地构建产物（**不进 git**）：`cjson/`、`googletest/`、`sqlite3/` |
 | `release/cmake/` | 唯一一份接入脚本：消费方 `set(THIRD_PARTY_BUILD_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |
 | `README.md` | 项目概览、目录结构与接入说明 |

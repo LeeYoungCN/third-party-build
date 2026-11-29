@@ -1,15 +1,15 @@
 # ThirdPartyBuild
 
 通用的三方库预编译/分发工程：用 `ExternalProject` 按预设克隆、编译、安装第三方库
-（当前是 `cjson` 与 `googletest`），产物装到 `release/<preset>`，供**任意** CMake 工程消费 ——
+（当前是 `cjson`、`googletest` 与 `sqlite3`），产物装到 `release/<preset>`，供**任意** CMake 工程消费 ——
 消费方要么 `include(<root>/cmake/ThirdPartyBuildConfig.cmake)` 让脚本按自己的编译器/构建类型挑预设，
 要么直接把 `CMAKE_PREFIX_PATH` 指向 `release/<preset>/<pkg>` 后 `find_package`。
 
 与具体消费方无关；本机常见用法是把 `release/` 目录联接成某个工程的 `third_party/`
-（例如 `mklink /J third_party E:\code\third_lib\release`），但这只是消费方式之一。
+（例如 `mklink /J third_party E:\code\third-party-build\release`），但这只是消费方式之一。
 
-**当前版本：v1.2.0**（`CMakeLists.txt` 里的 `set(THIRD_PARTY_BUILD_VERSION "1.2.0")`）。
-发版就打同名 tag（`v1.2.0`）：CI 会校验 tag 与这个版本号一致，不一致直接失败。
+**当前版本：v1.3.0**（`CMakeLists.txt` 里的 `set(THIRD_PARTY_BUILD_VERSION "1.3.0")`）。
+发版就打同名 tag（`v1.3.0`）：CI 会校验 tag 与这个版本号一致，不一致直接失败。
 
 > `release/` 是**构建产物，不进 git**（`.gitignore` 已忽略）。产物来源只有两个：
 > 本地构建，或从 GitHub Release 下载压缩包（附 `.sha256` / `.manifest.json` / `SHA256SUMS.txt`）。
@@ -37,7 +37,7 @@
 ./script/cmake_tools.sh --preset msvc_x64_debug --clean=install
 ```
 
-产物：`release/<preset>/{cjson,googletest}/{include,lib,bin}`；消费端接入脚本只有一份 `release/cmake/ThirdPartyBuildConfig.cmake`。
+产物：`release/<preset>/{cjson,googletest,sqlite3}/{include,lib,bin}`；消费端接入脚本只有一份 `release/cmake/ThirdPartyBuildConfig.cmake`。
 `./script/cmake_tools.sh --list` 可以回看某次配置生成的全部参数。
 
 本工程自身没有编译目标，所有编译都发生在 `ExternalProject` 子构建里，
@@ -53,15 +53,15 @@
 | `cmake/configure/configure_summary.cmake` | 生成 `out/build/<preset>/third_party_build.conf` 并打印配置摘要 |
 | `cmake/configure/build_config.conf.in` | 上面生成文件的模板；被 `script/cmake_tools.sh` source 回填参数 |
 | `cmake/toolchains/*.cmake` | 8 个平台工具链（`<os>_<compiler>.cmake`） |
-| `cmake/external_project/*.cmake` | 每个三方仓一个文件：源码目录判断、URL/tag、`CMAKE_ARGS`；cJSON 还多一步 install 后的 `cjson_relocatable.cmake` 改写（上游导出写死构建机路径） |
-| `cmake/config/*.cmake` | 消费端接入脚本的源，只有 `ThirdPartyBuildConfig.cmake`（纯路由：挑预设 + 把 `googletest`/`cjson` 的包配置目录加进 `CMAKE_PREFIX_PATH`），由 `script/refresh_config_file.sh` 同步到 `release/cmake/` |
+| `cmake/external_project/*.cmake` | 每个三方仓一个文件：源码目录判断、URL/tag、`CMAKE_ARGS`；cJSON 还多一步 install 后的 `cjson_relocatable.cmake` 改写（上游导出写死构建机路径）；sqlite3 上游没有 CMake 工程，用官方 amalgamation + 仓库内的驱动 `cmake/external_project/sqlite3/CMakeLists.txt` |
+| `cmake/config/*.cmake` | 消费端接入脚本的源，只有 `ThirdPartyBuildConfig.cmake`（纯路由：挑预设 + 把 `googletest`/`cjson`/`sqlite3` 的包配置目录加进 `CMAKE_PREFIX_PATH`），由 `script/refresh_config_file.sh` 同步到 `release/cmake/` |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` + `.manifest.json`，打包时注入 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md` |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH`（CI 用 clang-cl，不需要） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；只有网络类错误自动重试，`non-fast-forward`、冲突、tag 已存在等需要人处理的错误立即退出 |
 | `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包；推 tag 时发 Release（包 + `.sha256` + manifest + `SHA256SUMS.txt`），**不回写仓库** |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到本地的 `release/cmake/`（并删除过期片段） |
-| `release/<preset>/` | 本地构建产物（**不进 git**）：只有 `cjson/`、`googletest/` |
+| `release/<preset>/` | 本地构建产物（**不进 git**）：`cjson/`、`googletest/`、`sqlite3/` |
 | `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
 | `docs/lessons.md` | 踩坑与经验记录（改脚本/CMake 前值得扫一眼） |
 | `CHANGELOG.md` | 版本变更记录，与 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 对应 |
@@ -72,7 +72,8 @@
   （优先 `code/<repo>`，否则 git clone）、传各自的 `CMAKE_ARGS`、装到 `release/<preset>/<repo>`。
 - **消费方不需要 `ExternalProject`**：它们直接 `find_package` 预编译产物；是否同时保留
   “源码内联构建”（`FetchContent`/submodule）由消费方自己决定，与本仓无关。
-- **一预设一前缀**：`release/<preset>/{cjson,googletest}` 各自带 `<Pkg>Config.cmake`，
+- **一预设一前缀**：`release/<preset>/{cjson,googletest,sqlite3}` 各自可独立消费——
+  cjson/googletest 带 `<Pkg>Config.cmake`，sqlite3 用 CMake 自带的 `FindSQLite3`；
   预设目录可单独拷走 / 解压即用。
 - **ABI 只在 MSVC 族分叉**：`msvc_*`、`win_clang_cl_*`、`win_clang_msvc_*` 的 Debug(`/MDd`)
   与 Release(`/MD`) 包不能互换，其余族 Debug 只多 `-g`。
@@ -86,20 +87,20 @@
 
 ```bash
 ./script/package.sh --preset win_mingw_debug
-# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION -> v1.2.0
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.2.0.zip
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.2.0.manifest.json（包版本 + 库文件逐项 SHA256）
+# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION -> v1.3.0
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.3.0.zip
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.3.0.manifest.json（包版本 + 库文件逐项 SHA256）
 
-./script/package.sh --preset win_mingw_debug --tag v1.2.0-rc1   # 显式覆盖包名里的版本
+./script/package.sh --preset win_mingw_debug --tag v1.3.0-rc1   # 显式覆盖包名里的版本
 ```
 
-压缩包内是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`cmake/`）
+压缩包内是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`sqlite3/`、`cmake/`）
 外加一份 `USAGE.md`（即 `docs/usage.md` 使用说明），解压到消费方的 `third_party/<preset>` 即可：
 
 ```bash
-unzip ThirdPartyBuild-win_mingw_debug-v1.2.0.zip -d ../my_project/third_party/win_mingw_debug
-sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256   # 校验
+unzip ThirdPartyBuild-win_mingw_debug-v1.3.0.zip -d ../my_project/third_party/win_mingw_debug
+sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256   # 校验
 ```
 
 `cmake -E tar` 负责压缩，所以 Windows 上不依赖 `zip`/`7z` 是否安装。
@@ -143,15 +144,15 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256   # 校验
 # 1. 先把 CMakeLists.txt 里的 THIRD_PARTY_BUILD_VERSION 改成要发的版本
 #    并同步更新 CHANGELOG.md
 # 2. 打同名 tag 并推送
-git tag v1.2.0
-git push origin v1.2.0     # 触发 workflow，完成后 Release 附件里是 10 个包
+git tag v1.3.0
+git push origin v1.3.0     # 触发 workflow，完成后 Release 附件里是 10 个包
                            # + 各自 .sha256 + .manifest.json，外加汇总的 SHA256SUMS.txt
 ```
 
-CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.2.0` ↔ `1.2.0`），不一致直接失败，
-避免打错版本号；包名里的版本与 tag 完全相同（`ThirdPartyBuild-msvc_x64_release-v1.2.0.zip`）。
+CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` ↔ `1.3.0`），不一致直接失败，
+避免打错版本号；包名里的版本与 tag 完全相同（`ThirdPartyBuild-msvc_x64_release-v1.3.0.zip`）。
 打包后还有一道 `Verify manifest against pins`：直接复核压缩包里 manifest 记录的各包版本与
-`GTEST_GIT_TAG`/`CJSON_GIT_TAG` 一致。
+`GTEST_GIT_TAG`/`CJSON_GIT_TAG`/`SQLITE3_VERSION` 一致。
 
 **Release 是幂等的**：`release` job 上传前会先 `gh release delete <tag> --yes` 删掉同名 Release
 （tag 本身保留）。所以挪 tag 后重推，得到的 Release 只包含本次构建的附件，不会残留旧文件。
@@ -179,6 +180,7 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.2.0` �
 | --- | --- | --- |
 | cJSON | https://github.com/DaveGamble/cJSON.git | `v1.7.19` |
 | googletest | https://github.com/google/googletest.git | `v1.18.0`（仅 gtest，`BUILD_GMOCK=OFF`） |
+| sqlite3 | https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip | `3.54.1`（官方 amalgamation，静态库；SHA256 钉死在 `sqlite3.cmake`） |
 
 > `utils` 与 `mockcpp` 已移除：本仓只需要维护**有人消费**的库，二者已无消费方。
 >
@@ -186,12 +188,13 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.2.0` �
 > 保留备用：消费方需要时 `find_package(cJSON CONFIG REQUIRED)` 即可接入，无需再补 `external_project`。
 
 `code/<repo>/CMakeLists.txt` 存在时直接使用该本地源码目录，不存在时才 `git clone`
-（便于离线/内网改源码调试）。
+（便于离线/内网改源码调试）。sqlite3 例外：上游没有 CMake 工程，判据是 `code/sqlite3/sqlite3.c`
+（可以是解压后的 amalgamation 包，也可以只放 `sqlite3.c`/`sqlite3.h`），没有时下载上面那个 zip。
 
 ## 消费方一键接入 `cmake/ThirdPartyBuildConfig.cmake`
 
 `ThirdPartyBuildConfig.cmake` **只做路由**：根据消费方自己的编译器与构建类型挑出预设目录，把
-`<preset>/googletest`、`<preset>/cjson` 加进 `CMAKE_PREFIX_PATH`。之后消费方用标准
+`<preset>/googletest`、`<preset>/cjson`、`<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH`。之后消费方用标准
 `find_package`，既不写 `${CMAKE_THIRD_PARTY_PATH}/${CMAKE_PRESET}`，也不需要 `CMAKE_PRESET`
 （不是每个项目都有这个变量）。
 
@@ -202,17 +205,19 @@ include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
 
 find_package(cJSON CONFIG REQUIRED)        # → cjson
 find_package(GTest CONFIG REQUIRED)        # → GTest::gtest / GTest::gtest_main
+find_package(SQLite3 REQUIRED)             # → SQLite3::SQLite3（CMake < 4.3 只有 SQLite::SQLite3）注意不加 CONFIG
 
-target_link_libraries(${PROJECT_NAME} PRIVATE cjson)
+target_link_libraries(${PROJECT_NAME} PRIVATE cjson SQLite3::SQLite3)
 target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_main)
 ```
 
-可用的 target（全部来自三方库**自带**的 CMake 包配置）：
+可用的 target：
 
 | target | 来源 | 说明 |
 | --- | --- | --- |
 | `cjson` | `cjson/lib/cmake/cJSON/` | cJSON 上游导出；构建时已被改写为可重定位，`IMPORTED_IMPLIB`/`IMPORTED_LOCATION` 都按自身位置推导 |
 | `GTest::gtest` / `GTest::gtest_main` | `googletest/lib/cmake/GTest/` | googletest 自带 `GTestConfig.cmake`，本身可重定位 |
+| `SQLite3::SQLite3`（CMake ≥ 4.3）/ `SQLite::SQLite3` | CMake 自带 `FindSQLite3` | sqlite3 上游**不发** CMake 包配置，靠 MODULE 模式在前缀路径下找 `include/sqlite3.h` + `lib/`；不要加 `CONFIG` |
 
 行为细节：
 
@@ -234,12 +239,13 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
   直接 `-DTHIRD_PARTY_BUILD_ROOT=<解压目录>` 或 `set(THIRD_PARTY_BUILD_ROOT ...)` 即可零配置接入。
 - 只想 vendored 单个预设目录时，该目录里没有接入脚本：要么把 `release/cmake/ThirdPartyBuildConfig.cmake`
   一起拷进它的 `cmake/`，要么直接
-  `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson")` 后 `find_package`。
+  `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson" "<preset>/sqlite3")` 后 `find_package`。
 - 脚本输出变量：`ThirdPartyBuild_VERSION`（ThirdPartyBuild 自身版本，`THIRD_PARTY_BUILD_VERSION` 同值）、`THIRD_PARTY_BUILD_ROOT`
   （选中的预设目录）、`THIRD_PARTY_BUILD_PRESET`、`THIRD_PARTY_BUILD_AVAILABLE_PACKAGES`。
   版本号在生成时从 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 填入（占位符 `@THIRD_PARTY_BUILD_VERSION@`），
-  消费方可以据此做版本闸：`if (ThirdPartyBuild_VERSION VERSION_LESS "1.2") message(FATAL_ERROR ...) endif()`；
-  三方包自身版本仍以各包自带 `<Pkg>ConfigVersion.cmake` 为准。
+  消费方可以据此做版本闸：`if (ThirdPartyBuild_VERSION VERSION_LESS "1.3") message(FATAL_ERROR ...) endif()`；
+  三方包自身版本仍以各包自带 `<Pkg>ConfigVersion.cmake` 为准（sqlite3 例外：没有 `ConfigVersion.cmake`，
+  版本只能读 `include/sqlite3.h` 的 `SQLITE_VERSION`）。
 
 ### 消费方顶层接入示例
 

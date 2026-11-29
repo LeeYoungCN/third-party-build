@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.14)
 
-# 三方库构建工程：用 ExternalProject 下载/构建 cjson、googletest，
+# 三方库构建工程：用 ExternalProject 下载/构建 cjson、googletest、sqlite3，
 # 安装到 release/<preset>，供任意 CMake 工程以预编译方式消费。
 # 目录约定：
 #   cmake/preset_info.cmake               推断/规范化 CMAKE_PRESET
@@ -8,9 +8,9 @@ cmake_minimum_required(VERSION 3.14)
 #   cmake/toolchains/                     各平台工具链文件
 #   cmake/external_project/               每个三方仓一个文件
 
-# 工程版本：发版时改这里。打 tag 时 CI 会校验 tag（v1.2.0）与它一致；
+# 工程版本：发版时改这里。打 tag 时 CI 会校验 tag（v1.3.0）与它一致；
 # script/package.sh 的默认包名版本也取自这里。
-set(THIRD_PARTY_BUILD_VERSION "1.2.0")
+set(THIRD_PARTY_BUILD_VERSION "1.3.0")
 
 project(ThirdPartyBuild VERSION ${THIRD_PARTY_BUILD_VERSION} LANGUAGES C CXX)
 
@@ -42,13 +42,15 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/preset_info.cmake)
 
 # 三方仓清单：同时也是 include 顺序（构建依赖顺序）。
-set(THIRD_PARTY_BUILD_EXTERNAL_PROJECTS cjson googletest)
+set(THIRD_PARTY_BUILD_EXTERNAL_PROJECTS cjson googletest sqlite3)
 
 # ExternalProject 用到的几个目录（都由 CMAKE_PRESET 隔离，互不干扰）：
 #
 #   EXTERNAL_CODE_DIR   三方仓的源码目录 code/<repo>。
 #                       - 存在 code/<repo>/CMakeLists.txt 时用这份本地源码，不再 git clone；
 #                       - 不存在时才按 external_project/<repo>.cmake 里的 GIT_REPOSITORY 克隆到该位置；
+#                       - sqlite3 例外：上游没有 CMake 工程，判据是 code/sqlite3/sqlite3.c，
+#                         不存在时下载官方 amalgamation 压缩包（见 sqlite3.cmake）；
 #                       - 已 gitignore，删掉即可回到"从 git 重新拉取"。
 #   EXTERNAL_STAMP_DIR  各仓库的构建步骤标记 stamp/<preset>/<repo>/，ExternalProject 靠它判断
 #                       "下载/配置/构建/安装"哪一步已经完成。改 GIT_TAG、改 CMAKE_ARGS 后想强制重跑，

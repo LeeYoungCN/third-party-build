@@ -2,11 +2,11 @@
 # 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件 + manifest，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
-# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/）
+# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/、sqlite3/）
 #              + release/cmake/ThirdPartyBuildConfig.cmake（接入脚本，仓库里只有一份）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到消费方的 third_party/<preset>/ 即可使用，例如：
-#   unzip third_party_build-win_mingw_debug-v1.2.0.zip -d third_party/win_mingw_debug
+#   unzip third_party_build-win_mingw_debug-v1.3.0.zip -d third_party/win_mingw_debug
 #
 # 产物（out/pkg/）：
 #   third_party_build-<preset>-<tag>.zip|tar.gz      压缩包
@@ -16,7 +16,7 @@
 #
 # 用法：
 #   ./package.sh --preset <preset> [--tag <tag>]
-#   ./package.sh --preset win_mingw_debug --tag v1.2.0
+#   ./package.sh --preset win_mingw_debug --tag v1.3.0
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -53,7 +53,7 @@ function print_help() {
     echo ""
     echo "    -t, --tag=<tag>                    Tag used in archive name, default: v<THIRD_PARTY_BUILD_VERSION>"
     echo "                                       from CMakeLists.txt (yyyyMMdd if unavailable)."
-    echo "                                       Example: v1.2.0 -> third_party_build-win_mingw_debug-v1.2.0.zip"
+    echo "                                       Example: v1.3.0 -> third_party_build-win_mingw_debug-v1.3.0.zip"
     echo ""
     echo "        --help                         Get help info."
     echo ""
@@ -179,6 +179,23 @@ function read_package_version() {
     printf '%s' "${version}"
 }
 
+# 读 <pkg>/include/<header> 里的版本宏，例如 sqlite3.h 的 `#define SQLITE_VERSION        "3.54.1"`。
+# 注意宏名与值之间是对齐用的多个空格，不能用 `#define <MACRO> "` 这种单空格模式；
+# 上游不发 CMake 包配置（没有 XxxConfigVersion.cmake）时用它兜底；读不到返回 unknown。
+function read_header_version() {
+    local header_file="${1}"
+    local macro="${2}"
+    local version=""
+
+    if [ -n "${header_file}" ] && [ -f "${header_file}" ] && [ -n "${macro}" ]; then
+        version="$(sed -n "s/^#[[:space:]]*define[[:space:]]\+${macro}[[:space:]]\+\"\([^\"]*\)\".*/\1/p" "${header_file}" | head -1)"
+    fi
+    if [ -z "${version}" ]; then
+        version="unknown"
+    fi
+    printf '%s' "${version}"
+}
+
 # 生成 <包名>.manifest.json：消费方/CI 不必解压就能核对包内容与版本。
 # 结构固定、字段扁平，CI 里可以直接 grep 校验（"googletest": "1.18.0"）。
 function write_manifest() {
@@ -189,6 +206,7 @@ function write_manifest() {
     local git_commit=""
     local cjson_version=""
     local gtest_version=""
+    local sqlite3_version=""
     local archive_size=""
     local archive_hash=""
     local library_files=""
@@ -199,6 +217,8 @@ function write_manifest() {
     git_commit="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     cjson_version="$(read_package_version "${preset_dir}/cjson/lib/cmake/cJSON/cJSONConfigVersion.cmake")"
     gtest_version="$(read_package_version "${preset_dir}/googletest/lib/cmake/GTest/GTestConfigVersion.cmake")"
+    # sqlite3 没有 CMake 包配置，版本只能从头文件里的 SQLITE_VERSION 取。
+    sqlite3_version="$(read_header_version "${preset_dir}/sqlite3/include/sqlite3.h" SQLITE_VERSION)"
     archive_size="$(wc -c <"${archive_file}" | tr -d ' ')"
     archive_hash="$(hash_file "${archive_file}")"
 
@@ -227,7 +247,8 @@ EOF
   "git_commit": "${git_commit}",
   "packages": {
     "cjson": "${cjson_version}",
-    "googletest": "${gtest_version}"
+    "googletest": "${gtest_version}",
+    "sqlite3": "${sqlite3_version}"
   },
   "archive": {
     "file": "$(basename "${archive_file}")",
@@ -252,8 +273,8 @@ function package_preset_dir() {
         print_log "[${preset_dir}] not exist. Run: cmake_tools.sh --preset ${package_preset} --configure --build --install" error
         exit 1
     fi
-    if [ ! -d "${preset_dir}/cjson" ] && [ ! -d "${preset_dir}/googletest" ]; then
-        print_log "[${preset_dir}] has no package dir (cjson/googletest), package content is incomplete." error
+    if [ ! -d "${preset_dir}/cjson" ] && [ ! -d "${preset_dir}/googletest" ] && [ ! -d "${preset_dir}/sqlite3" ]; then
+        print_log "[${preset_dir}] has no package dir (cjson/googletest/sqlite3), package content is incomplete." error
         exit 1
     fi
 
@@ -303,7 +324,7 @@ function package_preset_dir() {
         print_log "[${doc_file}] not exist, package without usage doc." warning
     fi
 
-    # 归档内条目：临时目录下所有非隐藏文件（cjson/ googletest/ cmake/ USAGE.md）
+    # 归档内条目：临时目录下所有非隐藏文件（cjson/ googletest/ sqlite3/ cmake/ USAGE.md）
     local entries=()
     local entry
     for entry in "${stage_dir}"/*; do

@@ -11,8 +11,9 @@
 #
 #   find_package(GTest CONFIG REQUIRED)        # → GTest::gtest / GTest::gtest_main
 #   find_package(cJSON CONFIG REQUIRED)        # → cjson
+#   find_package(SQLite3 REQUIRED)             # → SQLite3::SQLite3 / SQLite::SQLite3（MODULE 模式，不加 CONFIG）
 #   target_link_libraries(test PRIVATE GTest::gtest GTest::gtest_main)
-#   target_link_libraries(app  PRIVATE cjson)
+#   target_link_libraries(app  PRIVATE cjson SQLite3::SQLite3)
 #
 # 路由规则：
 #   1. 定位包根目录：THIRD_PARTY_BUILD_ROOT → CMAKE_THIRD_PARTY_PATH → 本文件位置的上一级；
@@ -23,9 +24,10 @@
 #      构建类型不匹配时：
 #        - MSVC ABI（msvc_* / win_clang_cl_* / win_clang_msvc_*）不允许退让（/MDd 与 /MD 不兼容）；
 #        - MinGW / Linux / macOS 的 Debug 与 Release ABI 相同（Debug 只多 -g），可以退让；
-#   3. 把 <root>/googletest 与 <root>/cjson 加进 CMAKE_PREFIX_PATH，之后消费方用标准
+#   3. 把 <root>/googletest、<root>/cjson 与 <root>/sqlite3 加进 CMAKE_PREFIX_PATH，之后消费方用标准
 #      find_package 即可（cJSON 的导出文件在构建阶段已被改写成可重定位，见
-#      cmake/external_project/cjson_relocatable.cmake）。
+#      cmake/external_project/cjson_relocatable.cmake；sqlite3 不发 CMake 包配置，靠 CMake 自带的
+#      FindSQLite3 在前缀路径下找 include/sqlite3.h 与 lib/，所以 find_package 不能带 CONFIG）。
 #
 # 可覆盖的输入变量：
 #   THIRD_PARTY_BUILD_ROOT      包根目录（默认由本文件位置推断）
@@ -36,7 +38,7 @@
 #   THIRD_PARTY_BUILD_VERSION           同上（兼容写法）
 #   THIRD_PARTY_BUILD_ROOT              选中的预设目录（多预设时已拼上预设名）
 #   THIRD_PARTY_BUILD_PRESET            选中的预设名
-#   THIRD_PARTY_BUILD_AVAILABLE_PACKAGES 该预设目录下实际存在的包：cjson / googletest
+#   THIRD_PARTY_BUILD_AVAILABLE_PACKAGES 该预设目录下实际存在的包：cjson / googletest / sqlite3
 
 include_guard(GLOBAL)
 
@@ -49,6 +51,25 @@ if (ThirdPartyBuild_VERSION MATCHES "^@")
     set(ThirdPartyBuild_VERSION "unknown")
 endif()
 set(THIRD_PARTY_BUILD_VERSION "${ThirdPartyBuild_VERSION}")
+
+########## 包清单 ##########
+# 一个预设目录里可能出现的包，同时也是路由顺序。新增三方库时改这里
+# （另外两处：CMakeLists.txt 的 THIRD_PARTY_BUILD_EXTERNAL_PROJECTS、
+# cmake/external_project/<repo>.cmake）。
+set(_third_party_build_package_names cjson googletest sqlite3)
+string(REPLACE ";" "/" _third_party_build_package_names_display "${_third_party_build_package_names}")
+
+# 该目录下是否存在任一已发布包。
+function(_third_party_build_has_any_package root out_var)
+    set(_found FALSE)
+    foreach(_pkg IN LISTS _third_party_build_package_names)
+        # 不用 break()：cmake_minimum_required 是 3.14，break() 3.17 才进语言。
+        if (NOT _found AND EXISTS "${root}/${_pkg}")
+            set(_found TRUE)
+        endif()
+    endforeach()
+    set(${out_var} ${_found} PARENT_SCOPE)
+endfunction()
 
 ########## 预设推断 ##########
 # 按消费方的编译器/生成器猜预设族（与 CMakePresets.json 的命名保持一致）。
@@ -127,20 +148,22 @@ if (NOT THIRD_PARTY_BUILD_PRESET AND _third_party_build_root_name MATCHES "_debu
 endif()
 
 # 多预设父目录（.../third_party 或 release/）：本级没有包，子目录才是一个预设。
-# 认预设子目录的判据是「目录名像预设 + 里面有 cjson/ 或 googletest/」——不要求有 cmake/，
-# 因为接入脚本只在父目录放一份，预设目录里没有 cmake/。
+# 认预设子目录的判据是「目录名像预设 + 里面有任一已发布包（cjson/ googletest/ sqlite3/）」
+# ——不要求有 cmake/，因为接入脚本只在父目录放一份，预设目录里没有 cmake/。
 set(_third_party_build_preset_candidates "")
-if (NOT EXISTS "${THIRD_PARTY_BUILD_ROOT}/cjson" AND NOT EXISTS "${THIRD_PARTY_BUILD_ROOT}/googletest")
+_third_party_build_has_any_package("${THIRD_PARTY_BUILD_ROOT}" _third_party_build_root_has_package)
+if (NOT _third_party_build_root_has_package)
     file(GLOB _third_party_build_subdirs LIST_DIRECTORIES true "${THIRD_PARTY_BUILD_ROOT}/*")
     foreach(_third_party_build_subdir IN LISTS _third_party_build_subdirs)
         if (NOT IS_DIRECTORY "${_third_party_build_subdir}")
             continue()
         endif()
         get_filename_component(_third_party_build_subdir_name "${_third_party_build_subdir}" NAME)
-        if (_third_party_build_subdir_name MATCHES "_debug$|_release$"
-            AND (EXISTS "${_third_party_build_subdir}/cjson"
-                 OR EXISTS "${_third_party_build_subdir}/googletest"))
-            list(APPEND _third_party_build_preset_candidates "${_third_party_build_subdir_name}")
+        if (_third_party_build_subdir_name MATCHES "_debug$|_release$")
+            _third_party_build_has_any_package("${_third_party_build_subdir}" _third_party_build_subdir_has_package)
+            if (_third_party_build_subdir_has_package)
+                list(APPEND _third_party_build_preset_candidates "${_third_party_build_subdir_name}")
+            endif()
         endif()
     endforeach()
     list(REMOVE_DUPLICATES _third_party_build_preset_candidates)
@@ -213,8 +236,8 @@ if (_third_party_build_preset_candidates)
     set(THIRD_PARTY_BUILD_ROOT "${THIRD_PARTY_BUILD_ROOT}/${THIRD_PARTY_BUILD_PRESET}")
 endif()
 
-if (NOT EXISTS "${THIRD_PARTY_BUILD_ROOT}/googletest"
-    AND NOT EXISTS "${THIRD_PARTY_BUILD_ROOT}/cjson")
+_third_party_build_has_any_package("${THIRD_PARTY_BUILD_ROOT}" _third_party_build_selected_has_package)
+if (NOT _third_party_build_selected_has_package)
     set(_third_party_build_hint "")
     if (NOT _third_party_build_preset_candidates)
         # 用 string(CONCAT) 拼接：set(var "a" "b") 会生成列表，打印时多带一个分号。
@@ -223,7 +246,7 @@ if (NOT EXISTS "${THIRD_PARTY_BUILD_ROOT}/googletest"
             "build or unpack third_party_build there first, or point THIRD_PARTY_BUILD_ROOT at an existing preset directory.")
     endif()
     message(FATAL_ERROR
-        "ThirdPartyBuild: [${THIRD_PARTY_BUILD_ROOT}] has no googletest/ or cjson/ package directory. "
+        "ThirdPartyBuild: [${THIRD_PARTY_BUILD_ROOT}] has no ${_third_party_build_package_names_display} package directory. "
         "Point THIRD_PARTY_BUILD_ROOT at the multi-preset parent (e.g. third_party), a preset directory, "
         "or an unpacked package root.${_third_party_build_hint}")
 endif()
@@ -236,17 +259,17 @@ set(CMAKE_THIRD_PARTY_PATH "${THIRD_PARTY_BUILD_ROOT}")
 set(THIRD_PARTY_BUILD_AVAILABLE_PACKAGES "")
 set(_third_party_build_prefix_paths "")
 
-# googletest 自带可重定位的 GTestConfig.cmake，直接把包目录交给 find_package(GTest CONFIG)。
-if (EXISTS "${THIRD_PARTY_BUILD_ROOT}/googletest")
-    list(APPEND THIRD_PARTY_BUILD_AVAILABLE_PACKAGES googletest)
-    list(APPEND _third_party_build_prefix_paths "${THIRD_PARTY_BUILD_ROOT}/googletest")
-endif()
-
-# cJSON 的导出文件在构建阶段就被改写成可重定位（见 cjson_relocatable.cmake），这里只需加前缀路径。
-if (EXISTS "${THIRD_PARTY_BUILD_ROOT}/cjson")
-    list(APPEND THIRD_PARTY_BUILD_AVAILABLE_PACKAGES cjson)
-    list(APPEND _third_party_build_prefix_paths "${THIRD_PARTY_BUILD_ROOT}/cjson")
-endif()
+# 各包目录加进 CMAKE_PREFIX_PATH，之后消费方用标准 find_package 即可：
+#   - googletest 自带可重定位的 GTestConfig.cmake → find_package(GTest CONFIG)；
+#   - cJSON 的导出文件在构建阶段被改写成可重定位（见 cjson_relocatable.cmake）→ find_package(cJSON CONFIG)；
+#   - sqlite3 上游不发 CMake 包配置，只能靠 CMake 自带的 MODULE 模式 FindSQLite3 在前缀路径下
+#     找 include/sqlite3.h 与 lib/，所以 find_package(SQLite3) 不要加 CONFIG。
+foreach(_third_party_build_pkg IN LISTS _third_party_build_package_names)
+    if (EXISTS "${THIRD_PARTY_BUILD_ROOT}/${_third_party_build_pkg}")
+        list(APPEND THIRD_PARTY_BUILD_AVAILABLE_PACKAGES ${_third_party_build_pkg})
+        list(APPEND _third_party_build_prefix_paths "${THIRD_PARTY_BUILD_ROOT}/${_third_party_build_pkg}")
+    endif()
+endforeach()
 
 if (_third_party_build_prefix_paths)
     list(APPEND CMAKE_PREFIX_PATH ${_third_party_build_prefix_paths})

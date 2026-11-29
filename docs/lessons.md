@@ -7,6 +7,60 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-11-29 给没有 CMake 工程的上游（sqlite3 amalgamation）套 ExternalProject 的四个坑
+
+**现象**
+- 新增 sqlite3 时连续踩到四类问题：下载校验失败（`URL_HASH mismatch`）、解压后多一层目录、
+  消费方 `find_package(SQLite3 CONFIG)` 找不到包、以及版本闸/manifest 拿不到版本。
+
+**根因**
+- sqlite.org 只发布 **SHA3-256**，CMake `file(DOWNLOAD)`/`ExternalProject` 的 `URL_HASH`
+  只支持 MD5/SHA1/SHA256 → 必须自己算 SHA256 写进 `SQLITE3_URL_HASH`，换版本就得重算。
+- amalgamation zip 解压出来是 `sqlite-amalgamation-<code>/` 单层目录，不是平铺的
+  `sqlite3.c` → 驱动工程要用 `file(GLOB ... "${SQLITE3_SOURCE_DIR}/sqlite3.c"
+  "${SQLITE3_SOURCE_DIR}/*/sqlite3.c")` 兼容两种布局；本地源码判据同理用 glob，不能用固定路径。
+- sqlite3 上游**不发 CMake 包配置**，只有头文件 + 库 → `find_package(SQLite3 CONFIG)` 永远失败，
+  必须走 MODULE 模式的 `FindSQLite3`（靠 `CMAKE_PREFIX_PATH` 找 `include/sqlite3.h` + `lib/`）；
+  且 `find_package` 必须在 include 接入脚本之后，否则前缀路径还没追加。
+- 没有 `sqlite3ConfigVersion.cmake` → `package.sh` 的 `read_package_version()`（读 `<pkg>/lib/cmake/<X>/`）
+  不适用，只能从 `sqlite3.h` 的 `#define SQLITE_VERSION` 取版本；CI 的两个版本闸同理。
+- 头文件里的宏是**对齐格式**：`#define SQLITE_VERSION        "3.54.1"`（宏名与值之间有多个空格）。
+  按 `#define SQLITE_VERSION "` 单空格写 `sed` 会一条都取不到 → 版本变成 `unknown`，
+  `package.sh` 的 manifest 与 CI 闸静默失配。必须用 `[[:space:]]+` 匹配空白。
+- 顺带：驱动工程里不能用 `break()` 写“找到即退出”的循环（CMake 3.17 才有，本仓
+  `cmake_minimum_required(VERSION 3.14)`），改写成 `if (NOT <found> AND EXISTS ...)` 逐个尝试。
+
+**修复/规避**
+- `SQLITE3_URL_HASH` 用自算 SHA256 并在注释里同时记录官方 SHA3-256，便于交叉核对；
+  离线或换版本时把 `sqlite3.c`/`sqlite3.h` 放进 `code/sqlite3/` 走本地源码分支，绕开下载校验。
+- 驱动工程用 `file(GLOB)` 找 `sqlite3.c`/`sqlite3.h`/`sqlite3ext.h`（含一层子目录），
+  CONFIGURE/BUILD/INSTALL 命令全部显式写（上游无 CMake 工程，ExternalProject 不会自动生成）。
+- 消费方文档统一写 `find_package(SQLite3 REQUIRED)` + `SQLite3::SQLite3`，不写 `CONFIG`。
+- 版本一律从 `sqlite3.h` 读：`read_header_version()`（`package.sh`）与 CI 的
+  `sed -n 's/^#[[:space:]]*define[[:space:]]\+SQLITE_VERSION[[:space:]]\+\"\([^"]*\)\".*/\1/p'`，
+  两者用同一个模式，改一处就要同步另一处。
+
+**验证方式**
+- 下载页 SHA3-256 与 zip 实算 SHA3 一致、SHA256 实算值与 `SQLITE3_URL_HASH` 一致（本次 3.54.1 已核对）。
+- 本地用真实 3.54.1 amalgamation 跑通驱动工程：`cmake -S cmake/external_project/sqlite3 -B <tmp>
+  -DSQLITE3_SOURCE_DIR=<解压目录>` → `cmake --build`（产出 `sqlite3.lib`）→ `cmake --install`
+  （产出 `include/sqlite3.h`、`include/sqlite3ext.h`、`lib/sqlite3.lib`）。
+- 再建一个临时消费方工程只写 `find_package(SQLite3 REQUIRED)` + `target_link_libraries(app PRIVATE
+  SQLite3::SQLite3)`，确认 CMake 报 `Found SQLite3: ... (found version "3.54.1")` 且能跑出
+  `sqlite3_libversion()`。
+- 版本解析用 Git Bash 实测：`pin=3.54.1`、头文件 `actual=3.54.1`、`read_header_version=3.54.1` 一致。
+- 未跑完整预设构建与 GitHub Actions（本机没有整套预设环境，CI 由 push tag 触发）。
+
+**适用范围**
+- 所有“上游无 CMake 工程、只发源码包”的库接入（amalgamation 型：sqlite3、zlib 的
+  `zlib-<ver>.tar.gz` 类似但自带 CMake 除外）；版本闸/打包脚本改动同样适用。
+- 不适用于上游自带 CMake 包配置的库（cJSON/googletest 那种 `find_package(X CONFIG)` 才正确）。
+
+**关联**
+- 提交：`feat: 接入 sqlite3 3.54.1 静态库，版本升到 1.3.0`（见工作区改动）；
+- 文件：`cmake/external_project/sqlite3.cmake`、`cmake/external_project/sqlite3/CMakeLists.txt`、
+  `script/package.sh`、`.github/workflows/build-release.yml`、`docs/usage.md` FAQ 11/12。
+
 ## 2026-11-29 DSH 受限沙箱在 `E:` 盘无法授予 workspace 权限，所有 shell 调用须走 `danger-full-access`
 
 **现象**

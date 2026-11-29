@@ -194,15 +194,24 @@ jobs:
           cjson_pin="${cjson_pin#v}"
           gtest_actual="$(sed -n 's/.*PACKAGE_VERSION "\([^"]*\)".*/\1/p' "release/${preset}/googletest/lib/cmake/GTest/GTestConfigVersion.cmake" | head -1)"
           cjson_actual="$(sed -n 's/.*PACKAGE_VERSION "\([^"]*\)".*/\1/p' "release/${preset}/cjson/lib/cmake/cJSON/cJSONConfigVersion.cmake" | head -1)"
+          # sqlite3 没有 CMake 包配置（上游不发），版本从安装出来的 sqlite3.h 里取。
+          # 注意 `#define SQLITE_VERSION        "3.54.1"` 中间是对齐空格，模式里用 [[:space:]]+。
+          sqlite3_pin="$(sed -n 's/^set(SQLITE3_VERSION "\(.*\)")/\1/p' cmake/external_project/sqlite3.cmake | head -1)"
+          sqlite3_actual="$(sed -n 's/^#[[:space:]]*define[[:space:]]\+SQLITE_VERSION[[:space:]]\+\"\([^"]*\)\".*/\1/p' "release/${preset}/sqlite3/include/sqlite3.h" | head -1)"
           echo "preset=${preset}"
           echo "  googletest: pin=${gtest_pin} artifact=${gtest_actual}"
           echo "  cjson:      pin=${cjson_pin} artifact=${cjson_actual}"
+          echo "  sqlite3:    pin=${sqlite3_pin} artifact=${sqlite3_actual}"
           if [ -z "${gtest_actual}" ] || [ "${gtest_pin}" != "${gtest_actual}" ]; then
             echo "::error::${preset}: googletest artifacts are ${gtest_actual:-missing} but pin is ${gtest_pin}"
             exit 1
           fi
           if [ -z "${cjson_actual}" ] || [ "${cjson_pin}" != "${cjson_actual}" ]; then
             echo "::error::${preset}: cjson artifacts are ${cjson_actual:-missing} but pin is ${cjson_pin}"
+            exit 1
+          fi
+          if [ -z "${sqlite3_actual}" ] || [ "${sqlite3_pin}" != "${sqlite3_actual}" ]; then
+            echo "::error::${preset}: sqlite3 artifacts are ${sqlite3_actual:-missing} but pin is ${sqlite3_pin}"
             exit 1
           fi
 
@@ -244,6 +253,11 @@ jobs:
           fi
           if ! grep -q "\"cjson\": \"${cjson_pin}\"" "${manifest}"; then
             echo "::error::${preset}: manifest cjson != pin ${cjson_pin}"
+            exit 1
+          fi
+          sqlite3_pin="$(sed -n 's/^set(SQLITE3_VERSION "\(.*\)")/\1/p' cmake/external_project/sqlite3.cmake | head -1)"
+          if ! grep -q "\"sqlite3\": \"${sqlite3_pin}\"" "${manifest}"; then
+            echo "::error::${preset}: manifest sqlite3 != pin ${sqlite3_pin}"
             exit 1
           fi
 
@@ -353,6 +367,10 @@ jobs:
               （旧的 `third_lib.cmake` / `ThirdLibConfig.cmake` 不再提供）。
             - **预编译产物不再进 git**：`release/` 已加到 `.gitignore`，请从下面的附件获取压缩包，
               或用 `cmake --preset <preset>` 本地构建。
+            - **新增 sqlite3（3.54.1，静态库）**：压缩包里多了 `sqlite3/`（`include/sqlite3.h` +
+              `lib/sqlite3.lib|libsqlite3.a`）。接入脚本已把该目录加进 `CMAKE_PREFIX_PATH`，
+              消费方用 `find_package(SQLite3 REQUIRED)` 后链 `SQLite3::SQLite3`（CMake 3.14–4.2 只有
+              `SQLite::SQLite3`）。注意 sqlite3 上游不发 CMake 包配置，`find_package` 不能加 `CONFIG`。
 
             ## 附件说明
 

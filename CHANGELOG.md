@@ -4,8 +4,47 @@
 CI 会校验 tag 与版本号一致。
 
 > 命名说明：1.2.0 起工程名统一为 **ThirdPartyBuild**，变量族为 `THIRD_PARTY_BUILD_*`，接入脚本为
-> `ThirdPartyBuildConfig.cmake`（仓库目录名与 GitHub 仓库名仍为 `third_lib`）。本文件历史条目中
-> 已删除的旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等）。
+> `ThirdPartyBuildConfig.cmake`。2026-11-29 起仓库目录名与 GitHub 仓库名已从 `third_lib` 改为
+> `third-party-build`。本文件历史条目中已删除的旧文件/旧 target/旧变量仍按当时的名字书写
+> （`third_lib.cmake`、`third_lib::cjson` 等）。
+
+## [1.3.0] - 2026-11-29
+
+新增 sqlite3（静态库），并保持预编译产物 + manifest 的发布方式不变。
+
+### 新增
+
+- **sqlite3 `3.54.1`（静态库）**：上游没有 CMake 工程、没有语义化 tag，因此取官方
+  amalgamation（`sqlite-amalgamation-3540100.zip`），由仓库内驱动工程
+  `cmake/external_project/sqlite3/CMakeLists.txt` 把 `sqlite3.c` 编成 `sqlite3` 静态库，
+  安装 `include/sqlite3.h`、`include/sqlite3ext.h` 与 `lib/sqlite3.lib`（MinGW/Linux/macOS 为
+  `libsqlite3.a`）。下载包用 `SQLITE3_URL_HASH` 钉死 SHA256
+  （`0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9`；sqlite.org 只发布
+  SHA3-256，而 CMake `URL_HASH` 不支持 SHA3，所以这个值是自己算的）。编译选项只固定
+  `SQLITE_THREADSAFE=1`、`SQLITE_DQS=0`，不开任何 `SQLITE_OMIT_*`/`SQLITE_ENABLE_*`。
+- 接入方式按 CMake 自带模块走：`find_package(SQLite3 REQUIRED)`（**不要加 `CONFIG`**），
+  消费方链接 `SQLite3::SQLite3`（CMake < 4.3 只有 `SQLite::SQLite3`，4.3 起该名字标记 deprecated）。
+- 本地源码例外：sqlite3 的分支判据是 `code/sqlite3/sqlite3.c`（解压后的 amalgamation），
+  不是 `<repo>/CMakeLists.txt`；存在时离线编译，不下载。
+- `script/package.sh`：manifest 的 `packages` 增加 `sqlite3`，版本从
+  `sqlite3/include/sqlite3.h` 的 `#define SQLITE_VERSION` 读取（sqlite3 没有
+  `ConfigVersion.cmake`，不能复用 `read_package_version()`）；完整性检查把 `sqlite3/` 加入必需目录。
+- CI：`Verify pinned dependency versions` 增加 sqlite3 的 pin 与产物头文件版本比对；
+  `Verify manifest against pins` 增加 sqlite3 版本核对；Release 正文的升级注意补 sqlite3 一条。
+
+### 变更
+
+- `ThirdPartyBuildConfig.cmake` 里的包清单抽成 `_third_party_build_package_names`
+  （`cjson googletest sqlite3`），预设候选判据、缺包报错文案、`CMAKE_PREFIX_PATH` 追加统一由它推导，
+  后续再加库只需改这一处与 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_EXTERNAL_PROJECTS`。
+- 版本号 `1.2.0` → `1.3.0`。
+
+### 升级注意
+
+- 新版本包内多一个 `sqlite3/` 目录；只用 googletest/cJSON 的消费方不受影响，
+  `ThirdPartyBuildConfig.cmake` 会把三个目录都加进 `CMAKE_PREFIX_PATH`。
+- 需要 sqlite3 时用 `find_package(SQLite3 REQUIRED)`（不带 `CONFIG`），并确认接入脚本在
+  `find_package` 之前已 include。
 
 ## [1.2.0] - 2026-11-29
 
