@@ -119,7 +119,7 @@ CI 会校验 tag 与版本号一致。
 
 ### 变更
 
-- 目录结构对齐 origin：`cmake/toolchains/`、`cmake/preset_info.cmake`、
+- 目录结构调整：`cmake/toolchains/`、`cmake/preset_info.cmake`、
   `cmake/configure/{configure_summary,build_config.conf.in}`、`cmake/external_project/<repo>.cmake`。
 - 第三方库：cJSON `v1.7.19`；googletest `v1.18.0`（`BUILD_GMOCK=OFF`，只装 gtest）。
 - MSVC ABI 族（`msvc_*`、`win_clang_cl_*`、`win_clang_msvc_*`）保留 debug/release 双份，
@@ -128,5 +128,5 @@ CI 会校验 tag 与版本号一致。
 
 ### 移除
 
-- `mockcpp`、`utils`：origin 不再消费，相关外部工程、安装片段与 `release/*` 产物一并删除。
+- `mockcpp`、`utils`：已无消费方，相关外部工程、安装片段与 `release/*` 产物一并删除。
 - `googletest.cmake` 安装片段：改用 googletest 自带的可重定位 `GTestConfig.cmake`。

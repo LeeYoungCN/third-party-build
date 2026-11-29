@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 
 # 三方库构建工程：用 ExternalProject 下载/构建 cjson、googletest，
-# 安装到 release/<preset>；origin 项目把该目录整体拷到 third_party/<preset> 使用。
-# 目录约定与 origin 保持一致：
+# 安装到 release/<preset>，供任意 CMake 工程以预编译方式消费。
+# 目录约定：
 #   cmake/preset_info.cmake               推断/规范化 CMAKE_PRESET
 #   cmake/configure/configure_summary.cmake  生成 <build>/third_party_build.conf 并打印摘要
 #   cmake/toolchains/                     各平台工具链文件
@@ -69,7 +69,7 @@ set(EXTERNAL_BUILD_DIR         ${EXTERNAL_CACHE_DIR}/external_build/${CMAKE_PRES
 
 if (THIRD_PARTY_BUILD_TOP_LEVEL)
     # 交付路径固定为 release/<preset>（CMakePresets.json 的 installDir 也指向这里）：
-    # origin 的 third_party/<preset> 就是这个目录的拷贝。
+    # 这个目录就是分发单元，可以整目录拷给消费方或直接打成压缩包。
     set(_third_party_build_default_prefixes
         "C:/Program Files (x86)/${PROJECT_NAME}"
         "C:/Program Files/${PROJECT_NAME}"

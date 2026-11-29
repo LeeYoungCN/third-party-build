@@ -5,7 +5,7 @@
 # 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/）
 #              + release/cmake/ThirdPartyBuildConfig.cmake（接入脚本，仓库里只有一份）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
-# 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
+# 解压到消费方的 third_party/<preset>/ 即可使用，例如：
 #   unzip third_party_build-win_mingw_debug-v1.2.0.zip -d third_party/win_mingw_debug
 #
 # 产物（out/pkg/）：

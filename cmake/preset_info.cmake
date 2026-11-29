@@ -9,9 +9,9 @@ endif()
 if (NOT CMAKE_PRESET)
     # Clang 的 target 可能来自 CMAKE_<LANG>_COMPILER_TARGET，也可能被塞进
     # CMAKE_C_FLAGS（现有 toolchain 就是这种写法），两种都兼容。
-    set(_origin_clang_target "${CMAKE_C_COMPILER_TARGET}")
-    if (NOT _origin_clang_target AND CMAKE_C_FLAGS MATCHES "--target=([^ ]+)")
-        set(_origin_clang_target "${CMAKE_MATCH_1}")
+    set(_clang_target "${CMAKE_C_COMPILER_TARGET}")
+    if (NOT _clang_target AND CMAKE_C_FLAGS MATCHES "--target=([^ ]+)")
+        set(_clang_target "${CMAKE_MATCH_1}")
     endif()
 
     if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
@@ -22,13 +22,13 @@ if (NOT CMAKE_PRESET)
         elseif (MSVC)
             set(RAW_CMAKE_PRESET "MSVC_${ARCHITECTURE}_${CMAKE_BUILD_TYPE}")
         elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-            if (_origin_clang_target MATCHES "mingw")
+            if (_clang_target MATCHES "mingw")
                 set(RAW_CMAKE_PRESET "Win_Clang_MinGW_${CMAKE_BUILD_TYPE}")
-            elseif (_origin_clang_target MATCHES "windows-msvc")
+            elseif (_clang_target MATCHES "windows-msvc")
                 set(RAW_CMAKE_PRESET "Win_Clang_MSVC_${CMAKE_BUILD_TYPE}")
             else()
                 message(FATAL_ERROR
-                    "Cannot infer CMAKE_PRESET: unknown Clang target ('${_origin_clang_target}'). "
+                    "Cannot infer CMAKE_PRESET: unknown Clang target ('${_clang_target}'). "
                     "Pass -DCMAKE_PRESET=<preset> explicitly.")
             endif()
         elseif (MINGW)

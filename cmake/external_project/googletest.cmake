@@ -11,7 +11,7 @@ set(GTEST_STAMP_DIR     ${EXTERNAL_STAMP_DIR}/${GTEST_NAME})
 set(GTEST_GIT_URL "https://github.com/google/googletest.git")
 set(GTEST_GIT_TAG "v1.18.0")
 
-# 与 origin 的 cmake/fetch_gtest.cmake 保持一致：只构建/安装 gtest，不构建 gmock。
+# 只构建/安装 gtest，不构建 gmock（gmock 需要额外依赖，且当前没有消费方）。
 # 安装产物：<prefix>/googletest/lib/gtest{,_main}.lib|.a
 # 消费方式：googletest 自带可重定位的 <prefix>/googletest/lib/cmake/GTest/GTestConfig.cmake，
 # 消费方 `list(APPEND CMAKE_PREFIX_PATH <prefix>/googletest)` + `find_package(GTest CONFIG)` 即可，

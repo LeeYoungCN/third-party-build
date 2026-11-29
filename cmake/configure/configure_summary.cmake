@@ -6,7 +6,7 @@ if(CPU_CORES EQUAL 0)
 endif()
 
 # 生成 <build>/third_party_build.conf；script/cmake_tools.sh 的 init_cmake_env()
-# 会 source 它回填构建参数。键名与 origin 的 build_config 保持同一套风格。
+# 会 source 它回填构建参数。键名用 `cmake_*` 风格，便于 shell 侧统一处理。
 set(BUILD_CONFIG_FILE ${CMAKE_BINARY_DIR}/third_party_build.conf)
 set(BUILD_CONFIG_SRC  ${CMAKE_CURRENT_LIST_DIR}/build_config.conf.in)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 三方库构建脚本：按 preset 配置 → 构建（ExternalProject 下载/编译）→ 安装到 release/<preset>。
-# 约定与 origin 的 script/cmake_tools.sh 对齐：同样的预设名、同样用 configure 生成的
-# <build>/third_party_build.conf 回填参数（而不是在脚本里重复一份工具链/编译参数表）。
+# 约定：预设名与 CMakePresets.json 一致；工具链/编译参数不在脚本里重复维护，
+# 而是由 configure 生成的 <build>/third_party_build.conf 回填。
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -25,7 +25,7 @@ readonly TOOLCHAIN_FILE_DIR="${ROOT_DIR}/cmake/toolchains"
 readonly BUILD_CONFIG_NAME="third_party_build.conf"
 
 arg_enable_clean=1
-# release/<preset> 是本工程提交到仓库的交付产物（origin 的 third_party/<preset> 是它的拷贝），
+# release/<preset> 是交付产物目录（消费方会整目录拷走或打包分发），
 # 默认只清构建缓存；要重新生成交付目录必须显式 --clean=install 或 --clean=all。
 arg_clean_type="build"
 

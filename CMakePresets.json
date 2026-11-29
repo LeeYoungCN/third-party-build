@@ -6,7 +6,7 @@
             "hidden": true,
             "binaryDir": "${sourceDir}/out/build/${presetName}",
             "installDir": "${sourceDir}/release/${presetName}",
-            "description": "Project base config. installDir 即 origin 的 third_party/<preset> 来源。",
+            "description": "Project base config. installDir 即交付目录 release/<preset>。",
             "cacheVariables": {
                 "CMAKE_PRESET": "${presetName}"
             }

@@ -1,8 +1,10 @@
 # ThirdPartyBuild 使用说明
 
-ThirdPartyBuild 是给 [`origin`](https://github.com/LeeYoungCN/origin) 这类 C++ 工程准备**预编译第三方库**的仓库：
-用 `ExternalProject` 克隆/编译 `cjson`、`googletest`，把结果安装到 `release/<preset>/`；
-消费方（origin 或任何 CMake 工程）拿到这个目录即可直接链接，不需要自己下载或编译三方库。
+ThirdPartyBuild 是一个**通用的预编译第三方库分发仓库**（不绑定任何消费方）：
+用 `ExternalProject` 按预设克隆/编译 `cjson`、`googletest`，把结果安装到 `release/<preset>/`；
+任何 CMake 工程拿到这个目录即可直接 `find_package` 链接，不需要自己下载或编译三方库。
+任何 CMake 工程都可以把 `release/` 拷进自己的 `third_party/`（或做成目录联接）来消费，
+见「4. 消费方接入」。
 
 本文覆盖四件事：**构建/刷新** → **同步给消费方** → **消费方接入** → **打包发布**，
 最后是常见问题与版本升级。
@@ -142,18 +144,18 @@ git clone https://github.com/google/googletest.git code/googletest
 多余的 `*.cmake` 删除），并清理旧的“每预设一份”副本（`release/<preset>/cmake/`）。
 接入脚本不含任何与预设相关的信息，所以不需要按预设复制。
 
-同步到消费方（origin）有两种方式：
+同步到消费方有两种方式（下面用 `../my_project/third_party/` 表示消费方的三方库目录）：
 
 ```bash
 # 方式 1：本地构建后直接拷（release/ 不进 git，但目录结构一致）
-rm -rf ../origin/third_party/<preset>
-cp -a release/<preset> ../origin/third_party/<preset>
+rm -rf ../my_project/third_party/<preset>
+cp -a release/<preset> ../my_project/third_party/<preset>
 # 接入脚本：多预设根目录下的一份（脚本自己按编译器挑预设时用）
-mkdir -p ../origin/third_party/cmake
-cp -a release/cmake/ThirdPartyBuildConfig.cmake ../origin/third_party/cmake/
+mkdir -p ../my_project/third_party/cmake
+cp -a release/cmake/ThirdPartyBuildConfig.cmake ../my_project/third_party/cmake/
 
 # 方式 2：从 GitHub Release 下载压缩包（自带 cmake/ThirdPartyBuildConfig.cmake 与 USAGE.md）
-unzip ThirdPartyBuild-<preset>-v1.2.0.zip -d ../origin/third_party/<preset>
+unzip ThirdPartyBuild-<preset>-v1.2.0.zip -d ../my_project/third_party/<preset>
 ```
 
 ---
@@ -171,7 +173,7 @@ unzip ThirdPartyBuild-<preset>-v1.2.0.zip -d ../origin/third_party/<preset>
 cmake_minimum_required(VERSION 3.14)
 project(demo LANGUAGES C CXX)
 
-# 只指向“放多个预设的目录”（origin 里是 third_party/，本仓是 release/）。
+# 只指向“放多个预设的目录”（消费方的 third_party/ 或解压后的包根目录）。
 # 也可以直接指向解压后的包根目录（它本身就是一个预设目录）。
 set(THIRD_PARTY_BUILD_ROOT "${PROJECT_SOURCE_DIR}/third_party")
 include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
@@ -190,7 +192,7 @@ target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 > 加进 `CMAKE_PREFIX_PATH`。之后的 `find_package` 用的都是两个库**自带**的 CMake 包配置。
 >
 > 前提：`${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake` 必须存在。本仓只有一份
-> `release/cmake/ThirdPartyBuildConfig.cmake`（由 `script/refresh_config_file.sh` 生成）；同步到 origin 时
+> `release/cmake/ThirdPartyBuildConfig.cmake`（由 `script/refresh_config_file.sh` 生成）；同步给消费方时
 > 把它拷成 `third_party/cmake/ThirdPartyBuildConfig.cmake`。压缩包顶层也带了一份（打包时注入）。
 
 ### 可用的 target
@@ -207,7 +209,7 @@ include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，�
 包根目录按顺序：
 
 1. 显式设置的 `THIRD_PARTY_BUILD_ROOT`；
-2. 已定义的 `CMAKE_THIRD_PARTY_PATH`（origin 已有这个变量）；
+2. 已定义的 `CMAKE_THIRD_PARTY_PATH`（很多工程已有这个变量，直接复用）；
 3. 本脚本所在目录的上一级（即 `cmake/` 的父目录）。
 
 拿到根目录后分两种情况：
@@ -245,7 +247,7 @@ include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，�
 选中后只打印一行包目录路径，便于排查：
 
 ```text
--- ThirdPartyBuild: E:/code/third_lib/release/msvc_x64_release
+-- ThirdPartyBuild: E:/code/third-party-build/release/msvc_x64_release
 ```
 
 其他说明：
@@ -269,24 +271,23 @@ include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，�
   list(APPEND CMAKE_PREFIX_PATH "${PRESET_DIR}/googletest" "${PRESET_DIR}/cjson")
   ```
 
-### origin 里的用法
+### 消费方顶层接入示例
 
-origin 现状：`CMakeLists.txt` 里给 `CMAKE_THIRD_PARTY_PATH` 兜底为 `<src>/third_party`，
-存在 `cmake/ThirdPartyBuildConfig.cmake` 就 include；`src/CMakeLists.txt` 只做 `find_package(GTest CONFIG QUIET)`，
-拿不到才 `FetchContent`：
+典型做法：顶层 `CMakeLists.txt` 给根目录兜底并 include 接入脚本，子目录只做 `find_package`，
+拿不到才用自己的 `FetchContent` 兜底：
 
 ```cmake
-# origin/CMakeLists.txt（顶层）
-if (NOT CMAKE_THIRD_PARTY_PATH)
-    set(CMAKE_THIRD_PARTY_PATH "${PROJECT_SOURCE_DIR}/third_party" CACHE PATH "Default CMAKE_THIRD_PARTY_PATH third_party")
+# <consumer>/CMakeLists.txt（顶层）
+if (NOT THIRD_PARTY_BUILD_ROOT)
+    set(THIRD_PARTY_BUILD_ROOT "${PROJECT_SOURCE_DIR}/third_party" CACHE PATH "预编译三方库根目录")
 endif()
-if (EXISTS "${CMAKE_THIRD_PARTY_PATH}/cmake/ThirdPartyBuildConfig.cmake")
-    include("${CMAKE_THIRD_PARTY_PATH}/cmake/ThirdPartyBuildConfig.cmake")
+if (EXISTS "${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
+    include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
 endif()
 ```
 
 ```cmake
-# origin/src/CMakeLists.txt
+# <consumer>/src/CMakeLists.txt
 find_package(GTest CONFIG QUIET)
 if (NOT TARGET GTest::gtest)
     include(${PROJECT_SOURCE_DIR}/cmake/fetch_gtest.cmake)
@@ -294,7 +295,7 @@ endif()
 ```
 
 `third_party/` 是多预设父目录（`third_party/cmake/ThirdPartyBuildConfig.cmake` 由同步步骤带过去），
-脚本按 origin 的编译器与构建类型挑 `third_party/<preset>`，origin 不需要 `CMAKE_PRESET`。
+脚本按消费方自己的编译器与构建类型挑 `third_party/<preset>`，消费方不需要 `CMAKE_PRESET`。
 
 ### 运行期依赖
 
@@ -328,7 +329,7 @@ Linux / macOS 生成 `.tar.gz`。压缩包内容 = `release/<preset>/` 全部文
 解压到 `third_party/<preset>` 即可直接使用：
 
 ```bash
-unzip ThirdPartyBuild-win_mingw_debug-v1.2.0.zip -d origin/third_party/win_mingw_debug
+unzip ThirdPartyBuild-win_mingw_debug-v1.2.0.zip -d ../my_project/third_party/win_mingw_debug
 sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256
 # manifest: 各三方包版本 + archive SHA256 + lib/bin 逐文件 SHA256
 ```
@@ -339,7 +340,7 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.2.0.zip.sha256
 
 `.github/workflows/build-release.yml`：
 
-结构照 origin 的 `.github/workflows/cmake-multi-cmake-presets.yml`（矩阵 → 装编译器 → preset → 打包 → artifact → release）：
+结构：矩阵 → 装编译器 → preset 构建 → 打包 → artifact → release。
 
 - **入口**：直接用 `CMakePresets.json`（`cmake --preset <p>` + `cmake --build --preset <p>_build`），
   不调用 `cmake_tools.sh`，也不需要 `load_msvc_env.sh`；
@@ -453,12 +454,12 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 （MSVC 找 `.lib`，MinGW 找 `.dll.a`/`.a`）。用与消费方一致的预设重新构建，或改 `THIRD_PARTY_BUILD_ROOT`。
 
 **8）`GTest::gtest` 找不到 / 需要 gmock**
-本仓库只安装 gtest（`BUILD_GMOCK=OFF`，与 origin 的 `cmake/fetch_gtest.cmake` 一致），
-需要 gmock 的工程请自行 `FetchContent`。旧版 `release/*` 里可能残留 `gmock*.lib`，属历史产物。
+本仓库只安装 gtest（`BUILD_GMOCK=OFF`：gmock 需要额外依赖，且当前没有消费方），
+需要 gmock 的工程请在自己的构建里加。旧版 `release/*` 里可能残留 `gmock*.lib`，属历史产物。
 
 **9）`include` 报 could not find requested file**
 `include()` 只能解析真实存在的路径。本仓只有一份接入脚本 `release/cmake/ThirdPartyBuildConfig.cmake`
-（同步到 origin 后是 `third_party/cmake/ThirdPartyBuildConfig.cmake`），所以 `THIRD_PARTY_BUILD_ROOT` 要指向
+（同步给消费方后是 `third_party/cmake/ThirdPartyBuildConfig.cmake`），所以 `THIRD_PARTY_BUILD_ROOT` 要指向
 **它的父目录**（多预设父目录，如 `third_party/`、`release/`），或者它的上一级是预设目录
 （解压后的包根目录，或你把脚本拷进了 `release/<preset>/cmake/`）。
 详见第 4 节「包根目录与预设怎么定位」。
@@ -475,9 +476,9 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | --- | --- |
 | `CMakeLists.txt` | 预设推断、`EXTERNAL_*` 路径、三方仓清单与 include 顺序 |
 | `CMakePresets.json` | 18 个预设 + `<preset>_build` 构建预设（targets 只有 `all`；install 由各三方仓的 ExternalProject 步骤完成） |
-| `cmake/preset_info.cmake` | 由编译器/系统推断 `CMAKE_PRESET`（与 origin 同名同内容） |
+| `cmake/preset_info.cmake` | 由编译器/系统推断 `CMAKE_PRESET`（目录/产物命名唯一来源） |
 | `cmake/configure/configure_summary.cmake` | 生成 `out/build/<preset>/third_party_build.conf` 并打印摘要 |
-| `cmake/toolchains/*.cmake` | 8 个平台工具链（与 origin `cmake/toolchains/` 一致） |
+| `cmake/toolchains/*.cmake` | 8 个平台工具链（`<os>_<compiler>.cmake`） |
 | `cmake/external_project/*.cmake` | 每个三方仓一个文件：本地源码判断、URL/tag、`CMAKE_ARGS` |
 | `cmake/config/*.cmake` | 消费端接入脚本的源（`ThirdPartyBuildConfig.cmake`），由 `refresh_config_file.sh` 同步到 `release/cmake/` |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
@@ -488,4 +489,4 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | `release/<preset>/` | 本地构建产物（**不进 git**）：只有 `cjson/`、`googletest/` |
 | `release/cmake/` | 唯一一份接入脚本：消费方 `set(THIRD_PARTY_BUILD_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |
-| `README.md` | 项目概览与与 origin 的对应关系 |
+| `README.md` | 项目概览、目录结构与接入说明 |
