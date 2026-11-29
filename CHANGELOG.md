@@ -3,6 +3,32 @@
 版本号写在 `CMakeLists.txt` 的 `set(THIRD_LIB_VERSION "x.y.z")`，发版时打同名 tag（`vx.y.z`）；
 CI 会校验 tag 与版本号一致。
 
+## [1.2.0] - 2026-11-29
+
+按业界做法收敛“出包 + 消费”两层：预编译产物不再进版本库，打包附带可校验的 manifest 与校验和。
+
+### 变更（含破坏性）
+
+- **`release/` 迁出版本库**：`.gitignore` 忽略整个 `release/`，CI 的 `publish` job 与
+  “回写 release/”机制整体删除（连同上安装树的 artifact）。产物只从 Release 附件
+  （压缩包 + `.sha256` + `.manifest.json` + `SHA256SUMS.txt`）或本地构建获得。
+- `script/package.sh`：接入脚本来源优先 `release/cmake/third_lib.cmake`，缺失时回退
+  `cmake/config/third_lib.cmake`（CI 上不跑 refresh 也能打出自足的包）。
+
+### 新增
+
+- `script/package.sh` 生成 `out/pkg/<包名>.manifest.json`：`third_lib_version`、`git_commit`、
+  各三方包版本（读 `<Pkg>ConfigVersion.cmake`）、`archive.sha256`、`library_files` 逐文件 SHA256。
+- CI：`Verify manifest against pins` 复核压缩包里实际的包版本与 `GTEST_GIT_TAG`/`CJSON_GIT_TAG`
+  一致；Release 附件增加汇总的 `SHA256SUMS.txt`。
+
+### 修复
+
+- `cmake/external_project/cjson_relocatable.cmake` 之前只改写 `cjson.cmake`，漏掉
+  `cjson-release.cmake`（`IMPORTED_IMPLIB`/`IMPORTED_LOCATION`/`_cmake_import_check_files_for_cjson`）
+  与 `cJSONConfig.cmake`（`CJSON_INCLUDE_DIRS`）里的绝对路径，换目录后 `find_package(cJSON CONFIG)`
+  仍会指向构建机路径；现在扫全部 `*.cmake`，并把重复的 `_IMPORT_PREFIX` 推导块合并成一个（幂等）。
+
 ## [1.1.0] - 2026-11-28
 
 `third_lib.cmake` 收敛为**纯路由**：只挑预设、只把各包的 CMake 包配置目录加进

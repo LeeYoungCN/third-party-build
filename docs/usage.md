@@ -30,18 +30,19 @@ release/
                                         # 挑预设 + 把 googletest/cjson 的包配置目录加进 CMAKE_PREFIX_PATH
 ```
 
-`release/<preset>/` 是**入库的交付产物**，`origin` 的 `third_party/<preset>` 就是它的拷贝；
-GitHub Release 的压缩包内容也是它，外加**注入的** `cmake/third_lib.cmake` 与 `USAGE.md`（即本文）。
-接入脚本在仓库里只维护一份（`release/cmake/third_lib.cmake`），不再往每个预设目录复制；
-压缩包里那一份由 `script/package.sh` 打包时注入，保证解压后仍然自足。
+`release/<preset>/` 是**本地构建产物，不进 git**（`.gitignore` 已忽略整个 `release/`）；
+GitHub Release 的压缩包内容就是它，外加**注入的** `cmake/third_lib.cmake` 与 `USAGE.md`（即本文）。
+接入脚本在仓库里只维护一份（`cmake/config/third_lib.cmake`，`script/refresh_config_file.sh`
+镜像到 `release/cmake/`），不往每个预设目录复制；压缩包里那一份由 `script/package.sh`
+打包时注入，保证解压后仍然自足。
 
-可用的 18 个预设（`release/` 里目前只有一部分带预编译产物，见第 5 节末的表）：
+可用的 18 个预设（`release/` 里有什么取决于你本地构建了哪些 / 从 Release 下了哪个包，见第 5 节末的表）：
 
-| 平台 | 预设 | 入库产物 | 说明 |
+| 平台 | 预设 | CI 产物 | 说明 |
 | --- | --- | --- | --- |
 | Windows | `msvc_x64_{debug,release}`、`msvc_x86_{debug,release}` | debug + release | MSVC 工具链（`cl.exe`） |
 | Windows | `win_clang_cl_{debug,release}` | 有 | `clang-cl.exe`；要求 clang ≥ 22（MSVC STL 14.52 会产生 STL1000 告警） |
-| Windows | `win_clang_msvc_{debug,release}` | debug + release | `clang.exe --target=x86_64-pc-windows-msvc` |
+| Windows | `win_clang_msvc_{debug,release}` | 无（本地） | `clang.exe --target=x86_64-pc-windows-msvc` |
 | Windows | `win_clang_mingw_{debug,release}` | 仅 release | `clang.exe --target=x86_64-w64-mingw32` |
 | Windows | `win_mingw_{debug,release}` | 仅 release | MinGW gcc |
 | Linux | `linux_gnu_{debug,release}`、`linux_clang_{debug,release}` | 仅 release | gcc / clang |
@@ -80,9 +81,9 @@ cmake --build --preset msvc_x64_debug_build   # 构建（targets 只有 all；�
 ./script/cmake_tools.sh --preset msvc_x64_debug --configure    # 只配置（打印摘要）
 ./script/cmake_tools.sh --preset msvc_x64_debug --list         # 回看本次配置生成的全部参数
 
-# 清理（默认只删构建目录，不动入库的 release/<preset>）
+# 清理（默认只删构建目录，不动本地的 release/<preset>）
 ./script/cmake_tools.sh --preset msvc_x64_debug --clean              # = --clean=build
-./script/cmake_tools.sh --preset msvc_x64_debug --clean=install      # 会删 release/<preset>（交付产物！）
+./script/cmake_tools.sh --preset msvc_x64_debug --clean=install      # 会删 release/<preset>（本地产物，可重建）
 ./script/cmake_tools.sh --preset msvc_x64_debug --clean=all
 ```
 
@@ -129,8 +130,9 @@ git clone https://github.com/google/googletest.git code/googletest
 
 ## 3. 同步给消费方
 
-`release/<preset>/` 有两个来源：真实构建（第 2 节）和“接入脚本刷新”。
-只改了 `cmake/config/*.cmake` 而没有重新构建时，用脚本同步：
+`release/` 分两块：`release/<preset>/` 由真实构建（第 2 节）产生，
+`release/cmake/third_lib.cmake` 由“接入脚本刷新”产生。只改了 `cmake/config/*.cmake`
+而没有重新构建时，用脚本同步：
 
 ```bash
 ./script/refresh_config_file.sh
@@ -140,14 +142,18 @@ git clone https://github.com/google/googletest.git code/googletest
 多余的 `*.cmake` 删除），并清理旧的“每预设一份”副本（`release/<preset>/cmake/`）。
 接入脚本不含任何与预设相关的信息，所以不需要按预设复制。
 
-同步到 origin：
+同步到消费方（origin）有两种方式：
 
 ```bash
+# 方式 1：本地构建后直接拷（release/ 不进 git，但目录结构一致）
 rm -rf ../origin/third_party/<preset>
 cp -a release/<preset> ../origin/third_party/<preset>
 # 接入脚本：多预设根目录下的一份（脚本自己按编译器挑预设时用）
 mkdir -p ../origin/third_party/cmake
 cp -a release/cmake/third_lib.cmake ../origin/third_party/cmake/
+
+# 方式 2：从 GitHub Release 下载压缩包（自带 cmake/third_lib.cmake 与 USAGE.md）
+unzip third_lib-<preset>-v1.2.0.zip -d ../origin/third_party/<preset>
 ```
 
 ---
@@ -301,19 +307,21 @@ add_custom_command(TARGET demo POST_BUILD
 
 ```bash
 ./script/package.sh --preset win_mingw_debug
-# 默认版本取 CMakeLists.txt 的 THIRD_LIB_VERSION（当前 1.1.0）：
-# -> out/pkg/third_lib-win_mingw_debug-v1.1.0.zip
-# -> out/pkg/third_lib-win_mingw_debug-v1.1.0.zip.sha256
+# 默认版本取 CMakeLists.txt 的 THIRD_LIB_VERSION（当前 1.2.0）：
+# -> out/pkg/third_lib-win_mingw_debug-v1.2.0.zip
+# -> out/pkg/third_lib-win_mingw_debug-v1.2.0.zip.sha256
+# -> out/pkg/third_lib-win_mingw_debug-v1.2.0.manifest.json
 
-./script/package.sh --preset win_mingw_debug --tag v1.1.0-rc1   # 显式覆盖
+./script/package.sh --preset win_mingw_debug --tag v1.2.0-rc1   # 显式覆盖
 ```
 
 Linux / macOS 生成 `.tar.gz`。压缩包内容 = `release/<preset>/` 全部文件 + 本文（`USAGE.md`），
-解压到 `third_party/<preset>` 即可直接使用：
+外加注入的 `cmake/third_lib.cmake`，解压到 `third_party/<preset>` 即可直接使用：
 
 ```bash
-unzip third_lib-win_mingw_debug-v1.1.0.zip -d origin/third_party/win_mingw_debug
-sha256sum -c third_lib-win_mingw_debug-v1.1.0.zip.sha256
+unzip third_lib-win_mingw_debug-v1.2.0.zip -d origin/third_party/win_mingw_debug
+sha256sum -c third_lib-win_mingw_debug-v1.2.0.zip.sha256
+# manifest: 各三方包版本 + archive SHA256 + lib/bin 逐文件 SHA256
 ```
 
 `cmake -E tar` 负责压缩，Windows 上不依赖 `zip` / `7z`。
@@ -347,47 +355,48 @@ sha256sum -c third_lib-win_mingw_debug-v1.1.0.zip.sha256
   `load_msvc_env.sh` + `cmake --preset` 构建后 `package.sh` 打包。
 - **产物版本闸**：每个构建 job 在 install 后校验 `GTestConfigVersion.cmake` /
   `cJSONConfigVersion.cmake` 的 `PACKAGE_VERSION` 与 `cmake/external_project/*.cmake`
-  的 pin 一致；不一致直接失败，避免旧产物被静默回写。改了 pin 之后要重新构建受影响的预设。
+  的 pin 一致；打包后再跑 `Verify manifest against pins`，直接复核 manifest 里记录的版本，
+  不一致直接失败（避免打出带着旧版本的包）。
 
 发布：
 
 ```bash
 # 先改 CMakeLists.txt 的 THIRD_LIB_VERSION，更新 CHANGELOG.md，再打同名 tag
-git tag v1.1.0
-git push origin v1.1.0     # 完成后 Release 附件是 10 个包 + 各自 .sha256
+git tag v1.2.0
+git push origin v1.2.0     # 完成后 Release 附件是 10 个包
+                           # + 各自 .sha256 与 .manifest.json，外加汇总的 SHA256SUMS.txt
 ```
 
 用 `script/git_oper.sh` 代替手写 git（网络抖动时自动重试，遇到需要人处理的错误立即停）：
 
 ```bash
 ./script/git_oper.sh push master            # 推本地 master
-./script/git_oper.sh push v1.1.0            # 推 tag（远端已有同名 tag 会失败）
-./script/git_oper.sh push v1.1.0 -f         # = git push -f origin v1.1.0，tag 改指后重推
+./script/git_oper.sh push v1.2.0            # 推 tag（远端已有同名 tag 会失败）
+./script/git_oper.sh push v1.2.0 -f         # = git push -f origin v1.2.0，tag 改指后重推
 ./script/git_oper.sh fetch --tags           # 把远端 tag 同步到本地（含被改写的）
 ./script/git_oper.sh pull master            # 拉远端 master 并 rebase
 ./script/git_oper.sh list                   # 看本地分支/tag
 ```
 
-CI 会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.1.0` ↔ `1.1.0`），不一致直接失败；
-包名与 tag 完全一致：`third_lib-<preset>-v1.1.0.zip`。
+CI 会校验 `tag` 与 `THIRD_LIB_VERSION` 一致（`v1.2.0` ↔ `1.2.0`），不一致直接失败；
+包名与 tag 完全一致：`third_lib-<preset>-v1.2.0.zip`。
 
-**推 tag 会回写 `release/`**：`publish` job 下载 10 个 job 的安装树 artifact，
-`rsync -a --delete` 到 master 的 `release/<preset>/`，提交 `ci: refresh release artifacts for <tag> [skip ci]`
-（无变化则不提交；`[skip ci]` 防止再触发构建）。master push 只构建验证、不回写，
-避免二进制产物反复刷新仓库历史。
+**产物不回写仓库**：`release/` 已 gitignore，CI 没有 `publish` job。master push 只验证能构建
+并上传 artifact；推 tag 只发 Release（包 + `.sha256` + `.manifest.json` + `SHA256SUMS.txt`）。
+这样二进制不会进入 git 历史，`release/` 也不再产生 add/add 冲突。
 
-`release/` 里现有的预设（可按需补）：
+`release/` 里有哪些预设取决于你本地构建了什么、或从 Release 下了哪个包：
 
-| 预设 | 入库产物 | 说明 |
+| 预设 | 是否由 CI 产出 | 说明 |
 | --- | --- | --- |
-| `msvc_x64_{debug,release}` | 有 | CI 构建（tag 时刷新）；也可本地 `load_msvc_env.sh` + `cmake --preset` |
-| `msvc_x86_{debug,release}` | 有 | CI 构建（`ARCHITECTURE=x86`）；也可本地构建 |
-| `win_clang_msvc_{debug,release}` | 有 | 同上（Clang + MSVC ABI 目标），CI 不构建 |
-| `win_mingw_release`、`win_clang_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release` | 有 | 本地构建，tag 时 CI 会刷新 |
-| `win_clang_cl_{debug,release}` | 有 | CI 生成（clang-cl 自带 MSVC 环境定位），tag 时刷新 |
+| `msvc_x64_{debug,release}` | 是 | CI 导入 vcvars（`arch` 跟着 preset 走）；也可本地 `load_msvc_env.sh` + `cmake --preset` |
+| `msvc_x86_{debug,release}` | 是 | 同上（x86 需要 `ARCHITECTURE=x86` / `arch: x86`） |
+| `win_clang_cl_{debug,release}` | 是 | CI 里 `choco` 装 LLVM 22，clang-cl 自带 MSVC 环境定位 |
+| `win_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release` | 是 | 各平台 release |
+| `win_clang_msvc_{debug,release}`、`win_clang_mingw_{debug,release}`、`win_mingw_debug`、其余 `*_debug` | 否 | 本地构建（前两者 preset 缓存了本机 clang 路径；后者非 MSVC ABI 不需要 debug 包） |
 
 非 MSVC ABI 的 `*_debug`（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
-`linux_clang_debug`、`darwin_clang_debug`）不再生成也不再入库；消费方 Debug 构建会自动退让到
+`linux_clang_debug`、`darwin_clang_debug`）不再生成也不再分发；消费方 Debug 构建会自动退让到
 同族 `_release` 包（见第 4 节）。预设仍留在 `CMakePresets.json`，需要时可以本地构建。
 
 ---
@@ -413,8 +422,9 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 用 `dos2unix script/*.sh` 或 `git config core.autocrlf false` 后重新 checkout。
 
 **4）`--clean` 把 `release/<preset>` 删了**
-`release/<preset>` 是入库交付产物。`--clean` 默认只删 `out/build/<preset>`；
-`--clean=install` / `--clean=all` 会删它，脚本会先打印 warning。误删后 `git checkout HEAD -- release/<preset>`。
+`release/<preset>` 是本地构建产物（不进 git）。`--clean` 默认只删 `out/build/<preset>`；
+`--clean=install` / `--clean=all` 会删它，脚本会先打印 warning。误删后重新构建该预设，
+或从 GitHub Release 下载对应压缩包解压。
 
 **5）`ExternalProject_Add` 报需要 `HG_REPOSITORY`/`CVS_REPOSITORY` 之一**
 本地源码分支（`if (EXISTS ${X_SRC_DIR}/CMakeLists.txt)`）必须带 `DOWNLOAD_COMMAND ""`，
@@ -456,11 +466,11 @@ Ninja 生成器不会加载 vcvars（只影响 `msvc_*` 预设；CI 用 clang-cl
 | `cmake/external_project/*.cmake` | 每个三方仓一个文件：本地源码判断、URL/tag、`CMAKE_ARGS` |
 | `cmake/config/*.cmake` | 消费端接入脚本的源（`third_lib.cmake`），由 `refresh_config_file.sh` 同步到 `release/cmake/` |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
-| `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256`（打包时注入 `cmake/third_lib.cmake` 与 `USAGE.md`） |
+| `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256` + `.manifest.json`（打包时注入 `cmake/third_lib.cmake` 与 `USAGE.md`） |
 | `script/refresh_config_file.sh` | 在 `release/cmake/` 维护唯一一份接入脚本，并清理旧的每预设副本 |
 | `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量（CI 用 clang-cl，不需要） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；仅网络类错误自动重试 |
-| `release/<preset>/` | 交付产物（入库）：只有 `cjson/`、`googletest/` |
+| `release/<preset>/` | 本地构建产物（**不进 git**）：只有 `cjson/`、`googletest/` |
 | `release/cmake/` | 唯一一份接入脚本：消费方 `set(THIRD_LIB_ROOT <third_party>)` 后直接 include |
 | `docs/lessons.md` | 踩坑与经验记录 |
 | `README.md` | 项目概览与与 origin 的对应关系 |

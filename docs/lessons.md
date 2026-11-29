@@ -1,5 +1,69 @@
 # 经验记录
 
+## 2026-11-29 预编译产物不进版本库：配方进 git，二进制进 Release
+
+**现象**
+- `release/` 里存着 13 个预设的编译产物（约 166MB），每次 CI 构建/发布都会改写大量二进制；
+  `git diff` 无法审阅、合并冲突只能整目录取一边（rebase 时同一预设出现 20 个 add/add 冲突）。
+
+**根因**
+- 把“配方”（CMakeLists/Presets/脚本）和“产物”（`.lib/.a/.dll/.so`）放在同一个版本库里。
+  git 对二进制只做“整文件替换 + 有限的 delta”，同一文件反复重建会让历史线性膨胀，且无法 review。
+
+**修复/规避**
+- `.gitignore` 加 `release`，`git rm -r --cached release`（磁盘保留），产物只从 GitHub Release
+  附件（压缩包 + `.sha256` + `.manifest.json` + `SHA256SUMS.txt`）或本地构建获得。
+- 删除 CI 的 `publish` 回写 job 与“安装树 artifact”步骤：master push 只验证能构建；
+  tag 触发时统一发布到 Release（Release 前先删同名 Release，保证重发幂等）。
+- `script/package.sh` 生成 manifest（各三方包版本 + `library_files` 逐文件 SHA256 + 归档 SHA256），
+  CI 用 `Verify manifest against pins` 复核“实际打进包里的版本”，Release 附件再加汇总的 `SHA256SUMS.txt`。
+
+**验证方式**
+- `git ls-files release | wc -l` = 0；`git check-ignore -v release/<preset>` 命中 `.gitignore`。
+- `./script/package.sh --preset msvc_x64_release` 产出 zip + `.sha256` + `.manifest.json`；
+  `manifest.packages` 与 `GTEST_GIT_TAG`/`CJSON_GIT_TAG` 一致。
+- workflow 用 pyyaml 解析：jobs 只有 `build` / `release`，矩阵 10 项。
+
+**适用范围**
+- 二进制为主的“预编译依赖”仓库；源码仓库不适用。
+- 消费方需要能访问 Release 或本地构建；纯离线环境要先自行构建一次。
+
+**关联**
+- 变更：`.gitignore`、`.github/workflows/build-release.yml`、`script/package.sh`、
+  `CMakeLists.txt`（1.2.0）、`README.md` / `docs/usage.md` / `CHANGELOG.md`
+
+## 2026-11-29 判断“CMake 导出是否可重定位”必须扫全部 `<Pkg>*.cmake`
+
+**现象**
+- `cjson_relocatable.cmake` 第一版只改 `cjson.cmake` 的 `set(_IMPORT_PREFIX "<构建机路径>")`，
+  检查脚本也只 `grep` 这一行，看起来“13 个预设全部可重定位”。
+- 实际把包解压到别处后 `find_package(cJSON CONFIG)` 报：
+  `The imported target "cjson" references the file "D:/a/third_lib/.../libcjson.dll.a" but this file does not exist.`
+
+**根因**
+- cJSON 的导出由 4 个文件组成：`cJSONConfig.cmake`（`CJSON_INCLUDE_DIRS`）、`cjson.cmake`
+  （`_IMPORT_PREFIX` + `INTERFACE_INCLUDE_DIRECTORIES`）、`cjson-release.cmake`
+  （`IMPORTED_IMPLIB_RELEASE`/`IMPORTED_LOCATION_RELEASE`/`_cmake_import_check_files_for_cjson`）、
+  `cJSONConfigVersion.cmake`（无绝对路径）。只改一个文件当然不够。
+
+**修复/规避**
+- 改写脚本对目录内**所有** `*.cmake` 做：把所有引号内绝对路径替换成 `${_IMPORT_PREFIX}/...`，
+  删掉已有推导行后按需补一次 4 级 `get_filename_component(_IMPORT_PREFIX ...)`，内容无变化则不写（幂等）。
+- 检查手段也要“全量”：`grep -rn 'set(_IMPORT_PREFIX "' <pkg>/lib/cmake` 必须无输出，
+  而不是只查一个文件。
+
+**验证方式**
+- 13 个预设就地重跑改写脚本后：`all exports relocatable`、无重复推导块；再跑一次输出
+  `0 file(s) patched`（幂等）。
+- 用打包出来的 zip 解压到全新目录，MSVC 消费方 `find_package(cJSON CONFIG REQUIRED)` 能配能编能跑。
+
+**适用范围**
+- 用 `install(EXPORT ...)` 且 `DESTINATION` 为绝对路径（`CMAKE_INSTALL_FULL_LIBDIR`）的上游项目；
+  googletest 这类用相对 DESTINATION 的包本身就可重定位。
+
+**关联**
+- 变更：`cmake/external_project/cjson_relocatable.cmake`、`.github/workflows/build-release.yml`（可重定位检查）
+
 ## 2026-11-28 顶层没有 install 规则时，Makefile 生成器不会生成 `install` 目标
 
 **现象**

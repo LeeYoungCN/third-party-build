@@ -20,8 +20,9 @@ name: Build & Release
 #   - MinGW / Linux / macOS 上 Debug 只多 -g，libstdc++ 运行时相同，ABI 不分叉，
 #     因此 CI 只出 release 包（消费方用 Debug 构建时 third_lib.cmake 会自动退让到 _release）。
 #
-# 推 tag 时 publish job 会把安装树回写到 master 的 release/<preset>/（单个串行 job 提交，
-# [skip ci] 防止再触发一轮构建）；master push 只验证能构建，不回写，避免二进制把历史撑大。
+# 产物不回写仓库：release/ 已在 .gitignore 里。tag 触发时 release job 把压缩包、
+# .sha256、.manifest.json 与汇总的 SHA256SUMS.txt 发到 GitHub Release；
+# master push 只验证能构建、上传 artifact，避免二进制把 git 历史撑大。
 
 on:
   push:
@@ -181,7 +182,7 @@ jobs:
           # 顶层没有 install 规则，Makefile 生成器（macOS/Linux）因此没有 install 目标，不能把它写进 targets。
           cmake --build --preset="${{ matrix.preset }}_build"
 
-      # pin 改了但产物没重建时，回写会把旧版本静默写进 release/。这里在提交前就失败。
+      # pin 改了但产物没重建时，打出来的包会带着旧版本发出去。这里在打包前就失败。
       - name: Verify pinned dependency versions
         shell: bash
         run: |
@@ -223,6 +224,29 @@ jobs:
           ./script/package.sh --preset "${{ matrix.preset }}" --tag "${{ steps.strings.outputs.pkg-version }}"
           ls -lh "${{ steps.strings.outputs.dist-dir }}"
 
+      # 包附带 manifest.json（各三方包版本 + 库文件逐项 SHA256 + 归档 SHA256）。
+      # 复核的是"实际打进去的包"，而不是安装树，避免版本闸与产物脱节。
+      - name: Verify manifest against pins
+        shell: bash
+        run: |
+          set -eo pipefail
+          preset="${{ matrix.preset }}"
+          gtest_pin="$(sed -n 's/^set(GTEST_GIT_TAG "\(.*\)")/\1/p' cmake/external_project/googletest.cmake | head -1)"
+          gtest_pin="${gtest_pin#v}"
+          cjson_pin="$(sed -n 's/^set(CJSON_GIT_TAG "\(.*\)")/\1/p' cmake/external_project/cjson.cmake | head -1)"
+          cjson_pin="${cjson_pin#v}"
+          manifest="$(ls "${GITHUB_WORKSPACE}"/out/pkg/*.manifest.json)"
+          echo "manifest=${manifest}"
+          cat "${manifest}"
+          if ! grep -q "\"googletest\": \"${gtest_pin}\"" "${manifest}"; then
+            echo "::error::${preset}: manifest googletest != pin ${gtest_pin}"
+            exit 1
+          fi
+          if ! grep -q "\"cjson\": \"${cjson_pin}\"" "${manifest}"; then
+            echo "::error::${preset}: manifest cjson != pin ${cjson_pin}"
+            exit 1
+          fi
+
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
@@ -230,79 +254,6 @@ jobs:
           path: out/pkg/*
           if-no-files-found: error
           retention-days: 7
-
-      # 原始安装树：给 publish job 回写 release/<preset> 用（不经过压缩包，避免 USAGE.md 混进去）。
-      - name: Upload install tree artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: third_lib-build-${{ matrix.preset }}
-          path: release/${{ matrix.preset }}
-          if-no-files-found: error
-          retention-days: 7
-
-  publish:
-    name: Commit artifacts to release/
-    needs: build
-    # 只有推 tag 才回写仓库（历史最小，release/ 与 tag 内容一致）；master push 只验证能构建。
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout master
-        uses: actions/checkout@v4
-        with:
-          ref: master
-          fetch-depth: 0
-
-      - name: Download install trees
-        uses: actions/download-artifact@v4
-        with:
-          pattern: third_lib-build-*
-          path: staging
-
-      - name: Sync artifacts into release/
-        shell: bash
-        run: |
-          set -eo pipefail
-          # staging/third_lib-build-<preset>/... -> release/<preset>/...
-          for dir in staging/*/; do
-            name="$(basename "${dir}")"
-            preset="${name#third_lib-build-}"
-            mkdir -p "release/${preset}"
-            # --delete：CI 里消失的文件（例如某个三方库删了头文件）也要从仓库删掉
-            rsync -a --delete "${dir}" "release/${preset}/"
-            echo "synced release/${preset}"
-          done
-          git status --porcelain -- release | sed -n '1,20p'
-
-      - name: Commit and push
-        shell: bash
-        run: |
-          set -eo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A release
-          if git diff --cached --quiet; then
-            echo "release/ 没有变化，跳过提交"
-            exit 0
-          fi
-          # [skip ci] 防止这次回写再触发一轮构建
-          git commit -m "ci: refresh release artifacts for ${GITHUB_REF_NAME} [skip ci]"
-          # tag 构建期间 master 可能已经前进，rebase 后重试
-          pushed=0
-          for attempt in 1 2 3; do
-            if git pull --rebase origin master && git push origin HEAD:master; then
-              pushed=1
-              break
-            fi
-            echo "push 失败，第 ${attempt} 次重试"
-            sleep 5
-          done
-          if [ "${pushed}" -ne 1 ]; then
-            echo "::error::release/ 回写 push 失败（master 是否有分支保护？）"
-            exit 1
-          fi
 
   release:
     name: Publish release
@@ -322,6 +273,20 @@ jobs:
         run: |
           set -eo pipefail
           ls -lh dist
+
+      # 汇总校验和：下载方可以只拿 SHA256SUMS.txt 校验所有附件。
+      # 用 sha256sum 逐文件生成（而非 `sha256sum *`），保证顺序稳定、不受通配符影响。
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -eo pipefail
+          cd dist
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | LC_ALL=C sort >files.txt
+          while IFS= read -r file; do
+            sha256sum "${file}"
+          done <files.txt >SHA256SUMS.txt
+          rm -f files.txt
+          cat SHA256SUMS.txt
 
       # 重发同一个 tag（挪 tag 后重推）时，旧 Release 的附件是旧代码构建的。
       # action-gh-release 只按文件名覆盖/追加，不会删除多余附件，所以先整个删掉再重建，

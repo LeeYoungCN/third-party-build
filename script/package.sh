@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件，
+# 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件 + manifest，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
 # 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/）
 #              + release/cmake/third_lib.cmake（接入脚本，仓库里只有一份）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到 origin 的 third_party/<preset>/ 即可使用，例如：
-#   unzip third_lib-win_mingw_debug-v1.1.0.zip -d third_party/win_mingw_debug
+#   unzip third_lib-win_mingw_debug-v1.2.0.zip -d third_party/win_mingw_debug
+#
+# 产物（out/pkg/）：
+#   third_lib-<preset>-<tag>.zip|tar.gz      压缩包
+#   third_lib-<preset>-<tag>.<ext>.sha256    压缩包的 SHA256
+#   third_lib-<preset>-<tag>.manifest.json   本包清单：各三方包版本 + 库文件逐项 SHA256
+#                                            + 归档 SHA256（CI 用它复核 pin 版本）
 #
 # 用法：
 #   ./package.sh --preset <preset> [--tag <tag>]
-#   ./package.sh --preset win_mingw_debug --tag v1.1.0
+#   ./package.sh --preset win_mingw_debug --tag v1.2.0
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -47,7 +53,7 @@ function print_help() {
     echo ""
     echo "    -t, --tag=<tag>                    Tag used in archive name, default: v<THIRD_LIB_VERSION>"
     echo "                                       from CMakeLists.txt (yyyyMMdd if unavailable)."
-    echo "                                       Example: v1.0.0 -> third_lib-win_mingw_debug-v1.0.0.zip"
+    echo "                                       Example: v1.2.0 -> third_lib-win_mingw_debug-v1.2.0.zip"
     echo ""
     echo "        --help                         Get help info."
     echo ""
@@ -55,6 +61,7 @@ function print_help() {
     echo "    out/pkg/third_lib-<preset>-<tag>.zip      (Windows)"
     echo "    out/pkg/third_lib-<preset>-<tag>.tar.gz   (Linux / macOS)"
     echo "    out/pkg/third_lib-<preset>-<tag>.<ext>.sha256"
+    echo "    out/pkg/third_lib-<preset>-<tag>.manifest.json  (package versions + per-file SHA256)"
     echo ""
     echo "Archive content: release/<preset>/* + cmake/third_lib.cmake + USAGE.md (docs/usage.md)"
 }
@@ -128,9 +135,8 @@ function init_package_preset() {
     package_file="${PACKAGE_ROOT_DIR}/${package_name}.${package_ext}"
 }
 
-function write_sha256() {
+function hash_file() {
     local file="${1}"
-    local sha256_file="${file}.sha256"
     local hash=""
 
     if command -v sha256sum >/dev/null 2>&1; then
@@ -142,12 +148,102 @@ function write_sha256() {
         hash="$(cmake -E sha256sum "${file}" | awk '{print $1}')"
     fi
 
+    printf '%s' "${hash}"
+}
+
+function write_sha256() {
+    local file="${1}"
+    local sha256_file="${file}.sha256"
+    local hash=""
+
+    hash="$(hash_file "${file}")"
     if [ -z "${hash}" ]; then
         print_log "Generate sha256 for [${file}] failed." error
         exit 1
     fi
     printf '%s  %s\n' "${hash}" "$(basename "${file}")" >"${sha256_file}"
     print_log "SHA256: ${sha256_file}" info
+}
+
+# 读 <pkg>/lib/cmake/.../<Xxx>ConfigVersion.cmake 里的 PACKAGE_VERSION；读不到返回 unknown。
+function read_package_version() {
+    local version_file="${1}"
+    local version=""
+
+    if [ -n "${version_file}" ] && [ -f "${version_file}" ]; then
+        version="$(sed -n 's/^set(PACKAGE_VERSION "\([^"]*\)".*/\1/p' "${version_file}" | head -1)"
+    fi
+    if [ -z "${version}" ]; then
+        version="unknown"
+    fi
+    printf '%s' "${version}"
+}
+
+# 生成 <包名>.manifest.json：消费方/CI 不必解压就能核对包内容与版本。
+# 结构固定、字段扁平，CI 里可以直接 grep 校验（"googletest": "1.18.0"）。
+function write_manifest() {
+    local preset_dir="${1}"
+    local archive_file="${2}"
+    local manifest_file="${PACKAGE_ROOT_DIR}/${package_name}.manifest.json"
+    local third_lib_version=""
+    local git_commit=""
+    local cjson_version=""
+    local gtest_version=""
+    local archive_size=""
+    local archive_hash=""
+    local library_files=""
+    local path=""
+    local hash=""
+
+    third_lib_version="$(read_third_lib_version)"
+    git_commit="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    cjson_version="$(read_package_version "${preset_dir}/cjson/lib/cmake/cJSON/cJSONConfigVersion.cmake")"
+    gtest_version="$(read_package_version "${preset_dir}/googletest/lib/cmake/GTest/GTestConfigVersion.cmake")"
+    archive_size="$(wc -c <"${archive_file}" | tr -d ' ')"
+    archive_hash="$(hash_file "${archive_file}")"
+
+    # 逐文件 SHA256：只列各包 lib/ 与 bin/ 下的二进制（头文件不含 ABI，不必逐项记录）
+    library_files=""
+    while IFS= read -r path; do
+        [ -z "${path}" ] && continue
+        hash="$(hash_file "${preset_dir}/${path}")"
+        if [ -n "${library_files}" ]; then
+            library_files="${library_files},"
+        fi
+        library_files="${library_files}
+    { \"path\": \"${path}\", \"sha256\": \"${hash}\" }"
+    done <<EOF
+$(cd "${preset_dir}" && find . -type f \( -path "*/lib/*" -o -path "*/bin/*" \) | sed 's|^\./||' | LC_ALL=C sort)
+EOF
+
+    cat >"${manifest_file}" <<EOF
+{
+  "schema": 1,
+  "name": "${package_name}",
+  "preset": "${package_preset}",
+  "tag": "${package_tag}",
+  "third_lib_version": "${third_lib_version}",
+  "generated_at": "$(date -u "+%Y-%m-%dT%H:%M:%SZ")",
+  "git_commit": "${git_commit}",
+  "packages": {
+    "cjson": "${cjson_version}",
+    "googletest": "${gtest_version}"
+  },
+  "archive": {
+    "file": "$(basename "${archive_file}")",
+    "size": ${archive_size},
+    "sha256": "${archive_hash}"
+  },
+  "library_files": [${library_files}
+  ]
+}
+EOF
+
+    if [ ! -s "${manifest_file}" ]; then
+        print_log "Generate manifest [${manifest_file}] failed." error
+        exit 1
+    fi
+    print_log "Manifest: ${manifest_file}" info
 }
 
 function package_preset_dir() {
@@ -161,7 +257,7 @@ function package_preset_dir() {
         exit 1
     fi
 
-    rm -f "${package_file}" "${package_file}.sha256"
+    rm -f "${package_file}" "${package_file}.sha256" "${PACKAGE_ROOT_DIR}/${package_name}.manifest.json"
     mkdir -p "${PACKAGE_ROOT_DIR}"
 
     # 归档目录：先拷一份到临时目录，这样能把仓库里的文档也放进压缩包顶层
@@ -175,9 +271,13 @@ function package_preset_dir() {
         exit 1
     fi
 
-    # 接入脚本：仓库里只维护一份（release/cmake/third_lib.cmake），打包时注入，
-    # 让解压后的目录仍然可以直接 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")。
+    # 接入脚本：仓库里只维护一份（cmake/config/third_lib.cmake，refresh 镜像到 release/cmake/），
+    # 打包时注入，让解压后的目录仍然可以直接 include("${THIRD_LIB_ROOT}/cmake/third_lib.cmake")。
     local access_script="${INSTALL_ROOT_DIR}/cmake/third_lib.cmake"
+    if [ ! -f "${access_script}" ]; then
+        # CI 上不跑 refresh_config_file.sh，直接取源文件
+        access_script="${ROOT_DIR}/cmake/config/third_lib.cmake"
+    fi
     if [ -f "${access_script}" ]; then
         if ! mkdir -p "${stage_dir}/cmake" || ! cp "${access_script}" "${stage_dir}/cmake/third_lib.cmake"; then
             print_log "Copy [${access_script}] to [${stage_dir}/cmake] failed." error
@@ -185,7 +285,7 @@ function package_preset_dir() {
             exit 1
         fi
     else
-        print_log "[${access_script}] not exist. Run: ./script/refresh_config_file.sh" warning
+        print_log "[${access_script}] not exist. Package without access script." warning
     fi
 
     local doc_file="${ROOT_DIR}/docs/usage.md"
@@ -235,6 +335,7 @@ function package_preset_dir() {
     fi
 
     write_sha256 "${package_file}"
+    write_manifest "${preset_dir}" "${package_file}"
     print_log "[${package_preset}] Package success: ${package_file} ($(du -h "${package_file}" | awk '{print $1}'))" info
 }
 
