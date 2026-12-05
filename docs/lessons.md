@@ -7,6 +7,51 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-12-05 接入脚本改成零输入：包目录由脚本位置决定，预设名复用 preset_info 的同一份函数
+
+**现象**
+- `cmake/config/ThirdPartyBuildConfig.cmake` 为了“尽量挑到一个能用的包”，写了候选枚举 + 三级退让
+  （同族任意 → 同构建类型任意 → 唯一候选），约 90 行；改一次预设名要同步好几处匹配，
+  MSVC ABI 混用只能靠 `FATAL_ERROR` 事后拦。维护者反复要求“太繁琐了”，并明确：接入脚本**不应有输入**，
+  也不该把 cjson/googletest/sqlite3 当成“必须齐全”的固定集合（包里按需删包是正常用法）。
+
+**根因**
+- 根目录、预设名、退让链都是“猜”出来的，输入越多分支越多；而消费方真正掌握的信息只有
+  编译器 + 构建类型 + 脚本放在哪里。
+
+**修复/规避**
+- 包目录只由脚本位置决定，**只做一层路由**：`<third_party>/cmake/` → `<third_party>/<preset>`；
+  该目录不存在直接 `FATAL_ERROR`（提示先构建该预设），不再回退到包根、不去相邻目录猜。
+  判断**只看一个预设目录在不在**，不枚举 `cjson`/`googletest`/`sqlite3` —— 包里删过包也照样能用。
+  删掉 `THIRD_PARTY_BUILD_ROOT` / `CMAKE_THIRD_PARTY_PATH` / `THIRD_PARTY_BUILD_PRESET` 三个入口和整条候选链。
+- 预设名不再有第二份实现：`cmake/preset_info.cmake` 顶部改成 `third_party_build_preset_name(<out>)` 函数，
+  文件尾部仍给本仓顶层构建用（推断 `CMAKE_PRESET` + `ARCHITECTURE`）。接入脚本把
+  `include(preset_info.cmake)` 放进一个函数里，副作用（`CMAKE_PRESET`/`ARCHITECTURE`）被函数作用域关住，
+  消费方工程看不到；`set(_third_party_build_quiet TRUE)` 只是让推断行别打印。
+- 顺带统一命名：`Debug → _debug`，其余（`Release`/`RelWithDebInfo`/空/多配置首个）→ `_release` —— 发布目录
+  只有这两种后缀，原来直接拼 `CMAKE_BUILD_TYPE` 会拼出不存在的目录。
+- 库缺失不再由接入脚本检查：`<root>/{cjson,googletest,sqlite3}` 无条件进 `CMAKE_PREFIX_PATH`，
+  不存在的条目 `find_package` 会跳过并报出找过的路径。
+- 发布物从“一个文件”变成“一个目录”：`release/cmake/` 同时有 `ThirdPartyBuildConfig.cmake` 与
+  `preset_info.cmake`，`script/refresh_config_file.sh` 用 `SHARED_CMAKE_FILES=(preset_info.cmake)` 镜像，
+  `script/package.sh` 打包时把两份都注入 zip 顶层 `cmake/`（少了 `preset_info.cmake` 包就不可用，
+  这是本轮最容易漏的点）；同时把预设目录放进包内 `<preset>/`，让“解压到 third_party/”正好满足
+  `<third_party>/<preset>` 布局。
+
+**验证方式**
+- `cmake -S/-B` 冒烟（MSVC 环境 + `fake/win_msvc_x64_{debug,release}`）：Debug→`win_msvc_x64_debug`、
+  Release→`win_msvc_x64_release`、`RelWithDebInfo`→`win_msvc_x64_release`（归一化生效）；
+  目录不存在 → `FATAL_ERROR`，且只打印选中的包目录一行。
+- 包是否存在的校验也删了：`<root>/{cjson,googletest,sqlite3}` 无条件进 `CMAKE_PREFIX_PATH`，
+  不存在的条目 `find_package` 会跳过，包缺失时由它自己报出找过的路径（原先那个
+  “下没有 cjson/googletest/sqlite3” 的 `FATAL_ERROR` 和 `THIRD_PARTY_BUILD_AVAILABLE_PACKAGES`
+  都是多余的，已删除）。
+
+**适用范围**
+- 只影响消费方 include 接入脚本时的路由；不改变各预设目录内容、不改变 ABI 护栏本身。
+- 下游若用 `-DTHIRD_PARTY_BUILD_ROOT=` / `-DTHIRD_PARTY_BUILD_PRESET=` 钉路径，升级后失效（改为换构建类型）。
+- 本文下方 2026-11-29 的旧条目描述的“同族任意 / 唯一候选”退让已废弃，仅作历史记录。
+
 ## 2026-12-05 MSYS/Git Bash 会自动把 INCLUDE/LIB 转成 Windows 路径，环境脚本不必再拼 cygpath
 
 **现象**

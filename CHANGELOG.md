@@ -31,12 +31,34 @@ Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此下�
 - 脚本：`script/load_msvc_env.sh` 精简为只导出 `PATH/INCLUDE/LIB`（写死本机 VS/MSVC/SDK 版本，
   不再跑 `vswhere`）；新增 `script/load_msvc_env.ps1`（`vswhere` + `vcvarsall.bat`，仅本地 PowerShell）
   与 `script/load_mingw_env.sh`（把 `msys2/mingw64/bin` 加到 PATH）。
+- `cmake/config/ThirdPartyBuildConfig.cmake` 重写为纯路由（341 → 129 行，其中 ~85 行是原有的运行时
+  部署函数，路由本身约 25 行）：
+  - **不读任何输入，只做一层路由**：`<third_party>/cmake/` → `<third_party>/<preset>`；该目录不存在
+    直接 `FATAL_ERROR`，没有回退、不去相邻目录猜；不再支持 `THIRD_PARTY_BUILD_ROOT` /
+    `CMAKE_THIRD_PARTY_PATH` / `THIRD_PARTY_BUILD_PRESET` 覆盖，也没有候选枚举；判断只看一个预设目录
+    在不在，不枚举包名（包里删掉某个包不影响）；
+  - 预设名推断复用 `cmake/preset_info.cmake` 的同一份实现（`third_party_build_preset_name()` 函数，
+    本仓构建与消费方共用），并统一 `Debug → _debug`、其余 → `_release`；
+  - 三个包的 `<root>/{cjson,googletest,sqlite3}` 无条件加进 `CMAKE_PREFIX_PATH`，不逐个 `EXISTS`
+    校验，也不维护 `THIRD_PARTY_BUILD_AVAILABLE_PACKAGES`、不在空目录时提前 `FATAL_ERROR`
+    （包缺失的报错由 `find_package` 给出，并列出它找过的路径）；
+  - 部署函数 `third_party_build_deploy_runtime_libraries()` /
+    `third_party_build_install_runtime_libraries()` 行为不变。
+- **压缩包布局变化**：`script/package.sh` 现在把预设目录放到包内 `<preset>/` 下，与接入脚本要求一致；
+  压缩包顶层是 `<preset>/` + `cmake/` + `USAGE.md`，解压到消费方 `third_party/` 即可直接 include，
+  不再解压到 `third_party/<preset>/`。
+- 接入目录变成两份文件：`release/cmake/ThirdPartyBuildConfig.cmake` + `release/cmake/preset_info.cmake`
+  （`script/refresh_config_file.sh` 生成，`script/package.sh` 打包时一并注入 zip 顶层 `cmake/`）。
+  消费方改成整目录拷成 `third_party/cmake/` 后 `include`，不再需要设根目录变量。
 
 ### 升级注意
 
 - 下游（Origin）需把 pin 的 ThirdPartyBuild 版本升到 `v1.4.0`，并改用 `win_msvc_*` 预设名；
   旧的 `release/msvc_*`、`out/build/msvc_*`、`out/external/msvc_*` 目录不会被自动识别，可手动删除。
 - 同一 preset 目录名在 Debug/Release 之间仍不可互换（MSVC ABI 护栏不变）。
+- 消费方接入方式变化：不再支持 `-DTHIRD_PARTY_BUILD_ROOT=` / `-DTHIRD_PARTY_BUILD_PRESET=` /
+  `CMAKE_THIRD_PARTY_PATH`。旧写法 `set(THIRD_PARTY_BUILD_ROOT ...)` + include 仍能用，但那个变量只是
+  用来拼 include 路径，脚本自己不看它；要换包就换构建类型。
 
 ## [1.3.0] - 2026-11-29
 

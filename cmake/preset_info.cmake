@@ -1,14 +1,32 @@
-if (CMAKE_SIZEOF_VOID_P EQUAL 8)
-    set(ARCHITECTURE "x64")
-else()
-    set(ARCHITECTURE "x86")
-endif()
+# 预设名推断：唯一实现。
+#
+#   third_party_build_preset_name(<out_var>)   # 例：win_msvc_x64_release
+#
+# 只读 CMAKE_*，不发 message、不写调用方变量；未知编译器/系统直接 FATAL_ERROR。
+# 本仓顶层构建（CMakeLists.txt）与消费方接入脚本（cmake/config/ThirdPartyBuildConfig.cmake）
+# 共用这一个函数，预设命名规则变化只改这里。
+function(third_party_build_preset_name out_var)
+    if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(_arch "x64")
+    else()
+        set(_arch "x86")
+    endif()
 
-# 只有在没有显式给 CMAKE_PRESET 时才推断（用 cmake --preset 时，preset 名由
-# CMakePresets.json 直接注入）。推断结果必须和 CMakePresets.json 里的名字一致。
-if (NOT CMAKE_PRESET)
+    # 发布目录只有 _debug / _release 两种后缀，Debug 以外一律归到 _release；
+    # 多配置生成器没有 CMAKE_BUILD_TYPE，取 CMAKE_CONFIGURATION_TYPES 的第一个。
+    set(_type "${CMAKE_BUILD_TYPE}")
+    if (NOT _type AND CMAKE_CONFIGURATION_TYPES)
+        list(GET CMAKE_CONFIGURATION_TYPES 0 _type)
+    endif()
+    string(TOLOWER "${_type}" _type)
+    if (_type MATCHES "debug")
+        set(_kind "_debug")
+    else()
+        set(_kind "_release")
+    endif()
+
     # Clang 的 target 可能来自 CMAKE_<LANG>_COMPILER_TARGET，也可能被塞进
-    # CMAKE_C_FLAGS（现有 toolchain 就是这种写法），两种都兼容。
+    # CMAKE_C_FLAGS，两种都兼容。
     set(_clang_target "${CMAKE_C_COMPILER_TARGET}")
     if (NOT _clang_target AND CMAKE_C_FLAGS MATCHES "--target=([^ ]+)")
         set(_clang_target "${CMAKE_MATCH_1}")
@@ -16,55 +34,68 @@ if (NOT CMAKE_PRESET)
 
     if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
         if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-            # clang-cl：MSVC 变量为真，但编译器是 Clang，必须先判掉，
-            # 否则会被当成 MSVC 而和 win_msvc_* 的安装目录撞车。
-            set(RAW_CMAKE_PRESET "Win_Clang_Cl_${CMAKE_BUILD_TYPE}")
+            # clang-cl：MSVC 变量为真，但编译器是 Clang，必须先判掉。
+            set(_preset "win_clang_cl${_kind}")
         elseif (MSVC)
-            set(RAW_CMAKE_PRESET "Win_MSVC_${ARCHITECTURE}_${CMAKE_BUILD_TYPE}")
+            set(_preset "win_msvc_${_arch}${_kind}")
         elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             if (_clang_target MATCHES "mingw")
-                set(RAW_CMAKE_PRESET "Win_Clang_MinGW_${CMAKE_BUILD_TYPE}")
+                set(_preset "win_clang_mingw${_kind}")
             elseif (_clang_target MATCHES "windows-msvc")
-                set(RAW_CMAKE_PRESET "Win_Clang_MSVC_${CMAKE_BUILD_TYPE}")
+                set(_preset "win_clang_msvc${_kind}")
             else()
                 message(FATAL_ERROR
-                    "Cannot infer CMAKE_PRESET: unknown Clang target ('${_clang_target}'). "
-                    "Pass -DCMAKE_PRESET=<preset> explicitly.")
+                    "ThirdPartyBuild: 无法推断预设名，未知的 Clang target（'${_clang_target}'）。")
             endif()
         elseif (MINGW)
-            set(RAW_CMAKE_PRESET "Win_MinGW_${CMAKE_BUILD_TYPE}")
+            set(_preset "win_mingw${_kind}")
         else()
             message(FATAL_ERROR
-                "Cannot infer CMAKE_PRESET: unknown compiler '${CMAKE_CXX_COMPILER_ID}'. "
-                "Pass -DCMAKE_PRESET=<preset> explicitly.")
+                "ThirdPartyBuild: 无法推断预设名，Windows 上未知的编译器"
+                "（'${CMAKE_CXX_COMPILER_ID}'）。")
         endif()
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            set(RAW_CMAKE_PRESET "Linux_GNU_${CMAKE_BUILD_TYPE}")
+            set(_preset "linux_gnu${_kind}")
         elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            set(RAW_CMAKE_PRESET "Linux_Clang_${CMAKE_BUILD_TYPE}")
+            set(_preset "linux_clang${_kind}")
         else()
             message(FATAL_ERROR
-                "Cannot infer CMAKE_PRESET: unknown compiler '${CMAKE_CXX_COMPILER_ID}' on Linux. "
-                "Pass -DCMAKE_PRESET=<preset> explicitly.")
+                "ThirdPartyBuild: 无法推断预设名，Linux 上未知的编译器"
+                "（'${CMAKE_CXX_COMPILER_ID}'）。")
         endif()
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            set(RAW_CMAKE_PRESET "Darwin_GNU_${CMAKE_BUILD_TYPE}")
+            set(_preset "darwin_gnu${_kind}")
         elseif (CMAKE_CXX_COMPILER_ID MATCHES "(Apple)?Clang")
-            set(RAW_CMAKE_PRESET "Darwin_Clang_${CMAKE_BUILD_TYPE}")
+            set(_preset "darwin_clang${_kind}")
         else()
             message(FATAL_ERROR
-                "Cannot infer CMAKE_PRESET: unknown compiler '${CMAKE_CXX_COMPILER_ID}' on Darwin. "
-                "Pass -DCMAKE_PRESET=<preset> explicitly.")
+                "ThirdPartyBuild: 无法推断预设名，macOS 上未知的编译器"
+                "（'${CMAKE_CXX_COMPILER_ID}'）。")
         endif()
     else()
         message(FATAL_ERROR
-            "Cannot infer CMAKE_PRESET: unknown system '${CMAKE_SYSTEM_NAME}'. "
-            "Pass -DCMAKE_PRESET=<preset> explicitly.")
+            "ThirdPartyBuild: 无法推断预设名，未知系统（'${CMAKE_SYSTEM_NAME}'）。")
     endif()
 
-    string(TOLOWER "${RAW_CMAKE_PRESET}" RAW_CMAKE_PRESET)
-    set(CMAKE_PRESET "${RAW_CMAKE_PRESET}")
-    message(STATUS "Inferred CMAKE_PRESET: ${CMAKE_PRESET}")
+    string(TOLOWER "${_preset}" _preset)
+    set(${out_var} "${_preset}" PARENT_SCOPE)
+endfunction()
+
+# 顶层构建用：没有显式 CMAKE_PRESET 时推断一个（用 cmake --preset 时预设名由
+# CMakePresets.json 注入，这里不会覆盖）；ARCHITECTURE 写进 third_party_build.conf。
+if (NOT CMAKE_PRESET)
+    third_party_build_preset_name(CMAKE_PRESET)
+    # 接入脚本把本文件放在函数作用域里 include，并先置 _third_party_build_quiet，
+    # 以免在消费方工程里打印本仓内部变量名。
+    if (NOT _third_party_build_quiet)
+        message(STATUS "Inferred CMAKE_PRESET: ${CMAKE_PRESET}")
+    endif()
+endif()
+
+if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(ARCHITECTURE "x64")
+else()
+    set(ARCHITECTURE "x86")
 endif()

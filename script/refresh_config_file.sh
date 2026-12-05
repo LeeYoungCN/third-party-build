@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 把 cmake/config/*.cmake 同步到交付目录，供消费方 include。
 #
-# 只维护"一份"接入脚本：release/cmake/ThirdPartyBuildConfig.cmake。
-#   - 消费方 set(THIRD_PARTY_BUILD_ROOT <third_party>) 后 include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")，
-#     由脚本按消费方编译器 + 构建类型挑 <third_party>/<preset>；
+# 接入目录 release/cmake/ 只有两份文件，消费方整个 cmake/ 拷走即可：
+#   - ThirdPartyBuildConfig.cmake：路由（来源 cmake/config/）
+#   - preset_info.cmake：预设名推断的唯一实现，被上面那份 include（来源 cmake/）
+#   消费方 include("<third_party>/cmake/ThirdPartyBuildConfig.cmake") 后，
+#   脚本按消费方编译器 + 构建类型推出 <third_party>/<preset>；
 #   - release/<preset>/cmake/ 不再生成（每预设的包配置由各库自带，不再是 third_party_build 的职责）；
 #     压缩包里那份由 script/package.sh 打包时注入，保证解压后自足。
 # 第三方库没重新构建时，也能把接入脚本刷新到位。
@@ -20,6 +22,9 @@ ROOT_DIR="$(
 CONFIG_FILE_DIR="${ROOT_DIR}/cmake/config"
 
 INSTALL_ROOT_DIR="${ROOT_DIR}/release"
+
+# 从 cmake/（不在 cmake/config/ 下）一并镜像到 release/cmake/ 的共享文件。
+SHARED_CMAKE_FILES=(preset_info.cmake)
 
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/common_func.sh"
@@ -69,6 +74,23 @@ function refresh_config_file() {
             print_log "Copy [${config_file_name}] to [${multi_preset_dir}] failed." error
             return 1
         fi
+        updated=$((updated + 1))
+    done
+
+    # 预设推断的唯一实现：cmake/preset_info.cmake 同时服务本仓构建，接入脚本 include 它，
+    # 所以一并镜像到 release/cmake/，让消费方"拷一个 cmake/ 目录"就能用。
+    local shared_file
+    for shared_file in "${SHARED_CMAKE_FILES[@]}"; do
+        if [ ! -f "${ROOT_DIR}/cmake/${shared_file}" ]; then
+            print_log "[${ROOT_DIR}/cmake/${shared_file}] not exist." error
+            return 1
+        fi
+        if ! sed "s|@THIRD_PARTY_BUILD_VERSION@|${third_party_build_version}|g" \
+            "${ROOT_DIR}/cmake/${shared_file}" >"${multi_preset_dir}/${shared_file}"; then
+            print_log "Copy [${shared_file}] to [${multi_preset_dir}] failed." error
+            return 1
+        fi
+        config_file_list+=("${shared_file}")
         updated=$((updated + 1))
     done
 

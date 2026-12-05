@@ -112,13 +112,16 @@
 ./script/package.sh --preset win_mingw_debug --tag v1.3.0-rc1   # 显式覆盖包名里的版本
 ```
 
-压缩包内是 `release/<preset>/` 的全部内容（`cjson/`、`googletest/`、`sqlite3/`、`cmake/`）
-外加一份 `USAGE.md`（即 `docs/usage.md` 使用说明），解压到消费方的 `third_party/<preset>` 即可：
+压缩包顶层是 `<preset>/`（`release/<preset>/` 的全部内容：`cjson/`、`googletest/`、`sqlite3/`）、
+`cmake/`（接入脚本 + 预设推断）与 `USAGE.md`（即 `docs/usage.md`），解压到消费方的 `third_party/` 即可：
 
 ```bash
-unzip ThirdPartyBuild-win_mingw_debug-v1.3.0.zip -d ../my_project/third_party/win_mingw_debug
+unzip ThirdPartyBuild-win_mingw_debug-v1.3.0.zip -d ../my_project/third_party
 sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256   # 校验
 ```
+
+解压后是 `<third_party>/<preset>/{cjson,googletest,sqlite3}` + `<third_party>/cmake/`，正好是接入脚本
+要求的布局，直接 `include("${PROJECT_SOURCE_DIR}/third_party/cmake/ThirdPartyBuildConfig.cmake")`。
 
 `cmake -E tar` 负责压缩，所以 Windows 上不依赖 `zip`/`7z` 是否安装。
 
@@ -137,8 +140,8 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256   # 校验
   `linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`。
 - **为什么只有 MSVC ABI 出 debug 包**：`win_msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 在 Debug 下用
   `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用必然 LNK2038，必须双份；MinGW / Linux / macOS
-  的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，所以只出 release。消费方用 Debug 构建时
-  `ThirdPartyBuildConfig.cmake` 会自动退让到同族 `_release` 包（配置日志只打印选中的包目录）。
+  的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，所以只出 release。接入脚本按消费方编译器与
+  构建类型推断预设名，目录不存在直接报错，不做退让。
 - **编译器准备**（仅 CI 步骤，跟 preset 无关）：
   - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
@@ -188,8 +191,8 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` �
 
 非 MSVC ABI 的 debug 预设（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
 `linux_clang_debug`、`darwin_clang_debug`）**不再生成、也不再分发**：这些平台 Debug/Release ABI 相同，
-消费方用 Debug 构建时 `ThirdPartyBuildConfig.cmake` 会自动退让到同族 `_release` 包。预设本身仍保留在
-`CMakePresets.json` 里，需要时可在本地构建。
+消费方在这些平台上用 Debug 构建时接入脚本会推断出对应的 `*_debug` 目录，不存在就直接报错
+（先本地构建该预设，或用 Release 构建）。预设本身仍保留在 `CMakePresets.json` 里，需要时可在本地构建。
 
 ## 第三方库版本
 
@@ -239,15 +242,14 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` �
 
 ## 消费方一键接入 `cmake/ThirdPartyBuildConfig.cmake`
 
-`ThirdPartyBuildConfig.cmake` **只做路由**：根据消费方自己的编译器与构建类型挑出预设目录，把
-`<preset>/googletest`、`<preset>/cjson`、`<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH`。之后消费方用标准
-`find_package`，既不写 `${CMAKE_THIRD_PARTY_PATH}/${CMAKE_PRESET}`，也不需要 `CMAKE_PRESET`
-（不是每个项目都有这个变量）。
+`ThirdPartyBuildConfig.cmake` **只做路由，不读任何输入**：它按消费方自己的编译器与构建类型推断预设名
+（与 `cmake/preset_info.cmake` 是同一份实现），把 `<preset>/googletest`、`<preset>/cjson`、
+`<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH`。包目录位置完全由**脚本自己所在的位置**决定，
+消费方不需要设根目录变量，也不需要 `CMAKE_PRESET`（不是每个项目都有这个变量）。
 
 ```cmake
-# 只指向“放多个预设的目录”（本地通常是 third_party/ 或解压后的包根目录）
-set(THIRD_PARTY_BUILD_ROOT "${PROJECT_SOURCE_DIR}/third_party")
-include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
+# 把本仓 release/cmake/ 整个目录拷成 <consumer>/third_party/cmake/，然后：
+include("${PROJECT_SOURCE_DIR}/third_party/cmake/ThirdPartyBuildConfig.cmake")
 
 find_package(cJSON CONFIG REQUIRED)        # → cjson
 find_package(GTest CONFIG REQUIRED)        # → GTest::gtest / GTest::gtest_main
@@ -269,27 +271,25 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 
 行为细节：
 
-- **包根目录解析顺序**：显式 `THIRD_PARTY_BUILD_ROOT` → 已定义的 `CMAKE_THIRD_PARTY_PATH` → 本文件所在目录的上一级。
-- **单预设目录**（目录名就是预设名，如解压后的包根目录、把脚本拷进 `cmake/` 的
-  `third_party/win_msvc_x64_release`）：直接用，不做推断。
-- **多预设父目录**（`third_party/`、`release/`）：自动挑预设，顺序 = `THIRD_PARTY_BUILD_PRESET` 显式指定 →
-  按消费方编译器/构建类型推断（MSVC x64 → `win_msvc_x64_*`、clang-cl → `win_clang_cl_*`、
-  MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`…，`CMAKE_BUILD_TYPE` 含 `debug` 取 `_debug`）
-  → 同族/同类型退让 → 唯一候选；都不行则报错并列出可用预设。
-  选中后只打印一行包目录：`ThirdPartyBuild: E:/code/third-party-build/release/win_msvc_x64_release`。
+- **包目录由文件位置决定**：`<third_party>/cmake/ThirdPartyBuildConfig.cmake` → 用
+  `<third_party>/<preset>/{cjson,googletest,sqlite3}`；目录不存在直接 `FATAL_ERROR`（提示先构建该预设）。
+  只做这一层路由：不回退、不去相邻目录猜、不枚举包名（包里删掉某个包不影响定位）。
+- **预设名**：与 ThirdPartyBuild 自己构建时同名（MSVC x64 → `win_msvc_x64_*`、clang-cl → `win_clang_cl_*`、
+  `win_clang_msvc_*`、MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`、macOS → `darwin_clang_*`…）；
+  `CMAKE_BUILD_TYPE` 含 `debug` 取 `_debug`，其余（`Release` / `RelWithDebInfo` / 多配置生成器）一律 `_release`。
+- 选中后只打印一行包目录：`ThirdPartyBuild: E:/code/third-party-build/release/win_msvc_x64_release`。
   **脚本不读消费方的 `CMAKE_PRESET`**：它未必等于 ThirdPartyBuild 的预设名，也可能与实际构建类型矛盾
-  （例如 `-DCMAKE_PRESET=xxx_release` 配 Debug），拿它选包会绕过 MSVC ABI 护栏；
-  需要钉死预设时用 `THIRD_PARTY_BUILD_PRESET`。
-- 多预设父目录要求 `<root>/cmake/ThirdPartyBuildConfig.cmake` 存在：本仓只维护一份
-  `release/cmake/ThirdPartyBuildConfig.cmake`（`script/refresh_config_file.sh` 生成），同步给消费方时
-  拷成 `<consumer>/third_party/cmake/ThirdPartyBuildConfig.cmake`。它不按预设复制——脚本内容与预设无关。
-- 解压 GitHub Release 压缩包后，压缩包顶层就有 `cmake/ThirdPartyBuildConfig.cmake`（打包时注入），
-  直接 `-DTHIRD_PARTY_BUILD_ROOT=<解压目录>` 或 `set(THIRD_PARTY_BUILD_ROOT ...)` 即可零配置接入。
-- 只想 vendored 单个预设目录时，该目录里没有接入脚本：要么把 `release/cmake/ThirdPartyBuildConfig.cmake`
-  一起拷进它的 `cmake/`，要么直接
+  （例如 `-DCMAKE_PRESET=xxx_release` 配 Debug），拿它选包会绕过 MSVC ABI 护栏。
+- 接入目录只有两份文件：`ThirdPartyBuildConfig.cmake`（路由）+ `preset_info.cmake`（预设名推断的唯一实现，
+  本仓顶层构建也 include 它）。`release/cmake/` 由 `script/refresh_config_file.sh` 生成；GitHub Release
+  压缩包顶层的 `cmake/` 由 `script/package.sh` 打包时注入——压缩包解压到 `third_party/` 后直接
+  `include("third_party/cmake/ThirdPartyBuildConfig.cmake")` 即可。
+- 只想 vendored 单个预设目录时：把这两个文件一起拷进它的 `cmake/`，或者干脆自己
   `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson" "<preset>/sqlite3")` 后 `find_package`。
 - 脚本输出变量：`ThirdPartyBuild_VERSION`（ThirdPartyBuild 自身版本，`THIRD_PARTY_BUILD_VERSION` 同值）、`THIRD_PARTY_BUILD_ROOT`
-  （选中的预设目录）、`THIRD_PARTY_BUILD_PRESET`、`THIRD_PARTY_BUILD_AVAILABLE_PACKAGES`。
+  （包目录）、`THIRD_PARTY_BUILD_PRESET`（推断出的预设名）。
+  脚本把 `<root>/{cjson,googletest,sqlite3}` 无条件加进 `CMAKE_PREFIX_PATH`（不存在的条目 find_package 会跳过），
+  所以包缺失的报错来自 `find_package` 自己（含它找过的路径）。
   版本号在生成时从 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 填入（占位符 `@THIRD_PARTY_BUILD_VERSION@`），
   消费方可以据此做版本闸：`if (ThirdPartyBuild_VERSION VERSION_LESS "1.3") message(FATAL_ERROR ...) endif()`；
   三方包自身版本仍以各包自带 `<Pkg>ConfigVersion.cmake` 为准（sqlite3 例外：没有 `ConfigVersion.cmake`，
@@ -305,11 +305,9 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 把这段放进消费方工程的顶层 `CMakeLists.txt`（在 `add_subdirectory` 之前）：
 
 ```cmake
-if (NOT THIRD_PARTY_BUILD_ROOT)
-    set(THIRD_PARTY_BUILD_ROOT "${PROJECT_SOURCE_DIR}/third_party" CACHE PATH "预编译三方库根目录")
-endif()
-if (EXISTS "${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
-    include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")
+set(THIRD_PARTY_BUILD_DIR "${PROJECT_SOURCE_DIR}/third_party")
+if (EXISTS "${THIRD_PARTY_BUILD_DIR}/cmake/ThirdPartyBuildConfig.cmake")
+    include("${THIRD_PARTY_BUILD_DIR}/cmake/ThirdPartyBuildConfig.cmake")
 endif()
 ```
 

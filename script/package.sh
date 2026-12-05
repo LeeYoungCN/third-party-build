@@ -2,11 +2,12 @@
 # 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件 + manifest，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
-# 归档内容 = release/<preset>/ 下的全部文件（cjson/、googletest/、sqlite3/）
-#              + release/cmake/ThirdPartyBuildConfig.cmake（接入脚本，仓库里只有一份）
+# 归档内容 = release/<preset>/ 下的全部文件，放在压缩包里的 <preset>/ 目录下
+#              + release/cmake/（接入脚本 + 预设推断实现，仓库里只有一份）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
-# 解压到消费方的 third_party/<preset>/ 即可使用，例如：
-#   unzip third_party_build-win_mingw_debug-v1.3.0.zip -d third_party/win_mingw_debug
+# 解压到消费方的 third_party/ 即可使用（包内布局与接入脚本要求的一致：
+# third_party/<preset>/ + third_party/cmake/），例如：
+#   unzip third_party_build-win_mingw_debug-v1.3.0.zip -d ../my_project/third_party
 #
 # 产物（out/pkg/）：
 #   third_party_build-<preset>-<tag>.zip|tar.gz      压缩包
@@ -63,7 +64,7 @@ function print_help() {
     echo "    out/pkg/third_party_build-<preset>-<tag>.<ext>.sha256"
     echo "    out/pkg/third_party_build-<preset>-<tag>.manifest.json  (package versions + per-file SHA256)"
     echo ""
-    echo "Archive content: release/<preset>/* + cmake/ThirdPartyBuildConfig.cmake + USAGE.md (docs/usage.md)"
+    echo "Archive content: <preset>/* (from release/<preset>) + cmake/ (access scripts) + USAGE.md (docs/usage.md)"
 }
 
 function init_package_preset() {
@@ -284,34 +285,38 @@ function package_preset_dir() {
 
     # 归档目录：先拷一份到临时目录，这样能把仓库里的文档也放进压缩包顶层
     # （cmake -E tar 只能归档当前目录下的真实路径，加不了外部文件）。
+    # 预设目录整体放进 <preset>/ 子目录，和接入脚本要求的 <third_party>/<preset>/ 布局对齐。
     local stage_dir="${PACKAGE_ROOT_DIR}/.stage/${package_name}"
     rm -rf "${stage_dir}"
-    mkdir -p "${stage_dir}"
-    if ! cp -a "${preset_dir}/." "${stage_dir}/"; then
-        print_log "Copy [${preset_dir}] to [${stage_dir}] failed." error
+    mkdir -p "${stage_dir}/${package_preset}"
+    if ! cp -a "${preset_dir}/." "${stage_dir}/${package_preset}/"; then
+        print_log "Copy [${preset_dir}] to [${stage_dir}/${package_preset}] failed." error
         rm -rf "${stage_dir}"
         exit 1
     fi
 
-    # 接入脚本：仓库里只维护一份（cmake/config/ThirdPartyBuildConfig.cmake，refresh 镜像到 release/cmake/），
-    # 打包时注入，让解压后的目录仍然可以直接 include("${THIRD_PARTY_BUILD_ROOT}/cmake/ThirdPartyBuildConfig.cmake")。
+    # 接入目录：路由脚本 + 预设推断实现（cmake/preset_info.cmake）一起注入到压缩包顶层 cmake/，
+    # 解压到 third_party/ 后 `include("third_party/cmake/ThirdPartyBuildConfig.cmake")` 即可用。
     local access_script="${INSTALL_ROOT_DIR}/cmake/ThirdPartyBuildConfig.cmake"
+    local preset_info_script="${INSTALL_ROOT_DIR}/cmake/preset_info.cmake"
     if [ ! -f "${access_script}" ]; then
         # CI 上不跑 refresh_config_file.sh，直接取源文件
         access_script="${ROOT_DIR}/cmake/config/ThirdPartyBuildConfig.cmake"
+        preset_info_script="${ROOT_DIR}/cmake/preset_info.cmake"
     fi
-    if [ -f "${access_script}" ]; then
+    if [ -f "${access_script}" ] && [ -f "${preset_info_script}" ]; then
         # 注入时把版本占位符替换成 CMakeLists.txt 里的实际值（唯一源），保证包里带正确版本
         local access_version
         access_version="$(read_third_party_build_version)"
         if ! mkdir -p "${stage_dir}/cmake" ||
-            ! sed "s|@THIRD_PARTY_BUILD_VERSION@|${access_version}|g" "${access_script}" >"${stage_dir}/cmake/ThirdPartyBuildConfig.cmake"; then
-            print_log "Copy [${access_script}] to [${stage_dir}/cmake] failed." error
+            ! sed "s|@THIRD_PARTY_BUILD_VERSION@|${access_version}|g" "${access_script}" >"${stage_dir}/cmake/ThirdPartyBuildConfig.cmake" ||
+            ! sed "s|@THIRD_PARTY_BUILD_VERSION@|${access_version}|g" "${preset_info_script}" >"${stage_dir}/cmake/preset_info.cmake"; then
+            print_log "Copy [${access_script}] / [${preset_info_script}] to [${stage_dir}/cmake] failed." error
             rm -rf "${stage_dir}"
             exit 1
         fi
     else
-        print_log "[${access_script}] not exist. Package without access script." warning
+        print_log "[${access_script}] or [${preset_info_script}] not exist. Package without access script." warning
     fi
 
     local doc_file="${ROOT_DIR}/docs/usage.md"
@@ -325,7 +330,7 @@ function package_preset_dir() {
         print_log "[${doc_file}] not exist, package without usage doc." warning
     fi
 
-    # 归档内条目：临时目录下所有非隐藏文件（cjson/ googletest/ sqlite3/ cmake/ USAGE.md）
+    # 归档内条目：临时目录下的顶层条目（<preset>/ cmake/ USAGE.md）
     local entries=()
     local entry
     for entry in "${stage_dir}"/*; do
