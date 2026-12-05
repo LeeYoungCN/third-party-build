@@ -50,6 +50,7 @@ esac
 
 for PRESET in "${preset_array[@]}"; do
     print_log "Update [${PRESET}]: configure + build + install." info
+    rm_dir "${ROOT_DIR}/release/${PRESET}"
     "${SCRIPT_DIR}/cmake_tools.sh" --preset="${PRESET}" --configure --build --install > out/update.log || exit 1
     print_log "Done [${PRESET}]." info
 done
