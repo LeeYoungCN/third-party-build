@@ -80,7 +80,7 @@ function init_package_preset() {
 
     case ${os} in
     Windows)
-        preset_array=("msvc_x64_debug" "msvc_x64_release" "msvc_x86_debug" "msvc_x86_release"
+        preset_array=("win_msvc_x64_debug" "win_msvc_x64_release" "win_msvc_x86_debug" "win_msvc_x86_release"
             "win_clang_cl_debug" "win_clang_cl_release"
             "win_clang_msvc_debug" "win_clang_msvc_release"
             "win_clang_mingw_debug" "win_clang_mingw_release"

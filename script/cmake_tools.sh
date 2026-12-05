@@ -69,8 +69,8 @@ function print_help() {
     echo ""
     echo "    -s, --preset[=<preset-name>]       CMake configure preset."
     echo "                                       List all presets: --preset=list"
-    echo "                                       Windows: msvc_x64_debug(default), msvc_x64_release,"
-    echo "                                                msvc_x86_debug, msvc_x86_release,"
+    echo "                                       Windows: win_msvc_x64_debug(default), win_msvc_x64_release,"
+    echo "                                                win_msvc_x86_debug, win_msvc_x86_release,"
     echo "                                                win_clang_cl_debug, win_clang_cl_release,"
     echo "                                                win_clang_msvc_debug, win_clang_msvc_release,"
     echo "                                                win_clang_mingw_debug, win_clang_mingw_release,"
@@ -180,8 +180,8 @@ function init_cmake_preset() {
 
     case ${os} in
     Windows)
-        cmake_preset="msvc_x64_debug"
-        preset_array=("msvc_x64_debug" "msvc_x64_release" "msvc_x86_debug" "msvc_x86_release"
+        cmake_preset="win_msvc_x64_debug"
+        preset_array=("win_msvc_x64_debug" "win_msvc_x64_release" "win_msvc_x86_debug" "win_msvc_x86_release"
             "win_clang_cl_debug" "win_clang_cl_release"
             "win_clang_msvc_debug" "win_clang_msvc_release"
             "win_clang_mingw_debug" "win_clang_mingw_release"
@@ -211,12 +211,12 @@ function init_cmake_configure_param() {
     case "${os}" in
     Windows)
         case "${cmake_preset}" in
-        msvc_x64_debug | msvc_x64_release)
+        win_msvc_x64_debug | win_msvc_x64_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_msvc.cmake"
             cmake_generator="Ninja"
             env_param_file="${SCRIPT_DIR}/load_msvc_env.sh"
             ;;
-        msvc_x86_debug | msvc_x86_release)
+        win_msvc_x86_debug | win_msvc_x86_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_msvc.cmake"
             cmake_generator="Ninja"
             ARCHITECTURE="x86"

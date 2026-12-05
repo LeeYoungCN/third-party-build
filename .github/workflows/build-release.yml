@@ -8,14 +8,14 @@ name: Build & Release
 # 不经过 script/cmake_tools.sh，也不需要 script/load_msvc_env.sh：
 #   - Windows 侧用 clang-cl（LLVM 22）、MinGW（MSYS2）和 MSVC（cl.exe + Ninja）三种编译器；
 #     clang-cl 会自行定位 MSVC 的 INCLUDE/LIB（走 registry），所以不需要 vcvars/vswhere；
-#   - msvc_*（cl.exe + Ninja）必须先把 vcvars 环境导入进程，CI 用
-#     ilammy/msvc-dev-cmd 导入；msvc_x64_debug 必须由 CI 产出，否则 origin 默认的
+#   - win_msvc_*（cl.exe + Ninja）必须先把 vcvars 环境导入进程，CI 用
+#     ilammy/msvc-dev-cmd 导入；win_msvc_x64_debug 必须由 CI 产出，否则 origin 默认的
 #     Debug preset 拿不到与 pin 一致、能被 third_party_build.cmake 路由选中的包；
 #   - win_clang_msvc_* / win_clang_mingw_* 的 CMakePresets 里缓存了本机
 #     D:/Programs/LLVM_msvc/bin/clang.exe，托管 runner 上没有这套路径，仍只本地构建。
 #
 # debug/release 是否都要出包，取决于 ABI 是否分叉：
-#   - MSVC ABI 族（msvc_*、win_clang_cl_*、win_clang_msvc_*）必须双份：
+#   - MSVC ABI 族（win_msvc_*、win_clang_cl_*、win_clang_msvc_*）必须双份：
 #     Debug 用 /MDd + _ITERATOR_DEBUG_LEVEL=2，Release 用 /MD，混用直接 LNK2038；
 #   - MinGW / Linux / macOS 上 Debug 只多 -g，libstdc++ 运行时相同，ABI 不分叉，
 #     因此 CI 只出 release 包（消费方用 Debug 构建时 third_party_build.cmake 会自动退让到 _release）。
@@ -63,19 +63,19 @@ jobs:
             compiler: mingw
           # ---- Windows: MSVC（cl.exe + Ninja，需 vcvars；MSVC ABI 必须 debug/release 双份）----
           - os: windows-latest
-            preset: msvc_x64_debug
+            preset: win_msvc_x64_debug
             compiler: msvc
             arch: x64
           - os: windows-latest
-            preset: msvc_x64_release
+            preset: win_msvc_x64_release
             compiler: msvc
             arch: x64
           - os: windows-latest
-            preset: msvc_x86_debug
+            preset: win_msvc_x86_debug
             compiler: msvc
             arch: x86
           - os: windows-latest
-            preset: msvc_x86_release
+            preset: win_msvc_x86_release
             compiler: msvc
             arch: x86
           # ---- Linux: gcc（ABI 不分叉，只出 release）----
@@ -95,16 +95,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # msvc_* preset 用 cl.exe + Ninja，必须先把 vcvars 的 INCLUDE/LIB/PATH 导入进程；
+      # win_msvc_* preset 用 cl.exe + Ninja，必须先把 vcvars 的 INCLUDE/LIB/PATH 导入进程；
       # ilammy 会把环境写进 GITHUB_ENV，后续 Configure/Build 步骤都能看到。
-      # arch 必须跟着 preset 走：msvc_x86_* 用 vcvars x86，否则会拿 x64 的 INCLUDE/LIB
+      # arch 必须跟着 preset 走：win_msvc_x86_* 用 vcvars x86，否则会拿 x64 的 INCLUDE/LIB
       # 去编 32 位目标（x86 预设是 architecture=external，架构完全由 vcvars 决定）。
       # 需要固定 VS 工具集时加 `toolset:`（例如 14.4x），否则用 runner 上最新的 VS。
       - name: Import MSVC environment (vcvars)
         if: matrix.compiler == 'msvc'
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          # 矩阵里每个 msvc_* 项都要写 arch；漏写时退回 x64（默认 64 位），避免空值让 action 报错。
+          # 矩阵里每个 win_msvc_* 项都要写 arch；漏写时退回 x64（默认 64 位），避免空值让 action 报错。
           arch: ${{ matrix.arch || 'x64' }}
 
       - name: Set reusable strings
@@ -263,7 +263,7 @@ jobs:
           done
           echo "  sqlite3 config: SQLite3, SQLite3Static"
           case "${preset}" in
-            msvc_*|win_clang*)
+            win_msvc_*|win_clang*)
               # MSVC 上导入库与静态库同名会互相覆盖；lib/sqlite3.lib 必须是导入库，
               # 里面应出现它转发的 dll 名字（静态库是 .obj 集合，不含这个字符串）。
               if ! grep -aq "sqlite3.dll" "release/${preset}/sqlite3/lib/sqlite3.lib"; then

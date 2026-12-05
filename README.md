@@ -25,16 +25,16 @@
 ./script/cmake_tools.sh --preset=list
 
 # 配置 + 构建 + 安装（示例：MSVC x64 Debug）
-./script/cmake_tools.sh --preset msvc_x64_debug --configure --build --install
+./script/cmake_tools.sh --preset win_msvc_x64_debug --configure --build --install
 
 # 也可以分步执行
-./script/cmake_tools.sh --preset msvc_x64_debug --configure
-./script/cmake_tools.sh --preset msvc_x64_debug --build
-./script/cmake_tools.sh --preset msvc_x64_debug --install
+./script/cmake_tools.sh --preset win_msvc_x64_debug --configure
+./script/cmake_tools.sh --preset win_msvc_x64_debug --build
+./script/cmake_tools.sh --preset win_msvc_x64_debug --install
 
 # 清理：默认只清 out/build/<preset>；install/all 才会删 release/<preset>（本地构建产物，可重新生成）
-./script/cmake_tools.sh --preset msvc_x64_debug --clean
-./script/cmake_tools.sh --preset msvc_x64_debug --clean=install
+./script/cmake_tools.sh --preset win_msvc_x64_debug --clean
+./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=install
 ```
 
 产物：`release/<preset>/{cjson,googletest,sqlite3}/{include,lib,bin}`（sqlite3 同时出静态库、动态库和 `sqlite3` 命令行，见下）；消费端接入脚本只有一份 `release/cmake/ThirdPartyBuildConfig.cmake`。
@@ -90,7 +90,7 @@
     会删它（带 warning）。
   - `code/<repo>/` **源码输入层**：可能是你手改过的工作副本，删了要重新 clone/解压（网络差时很痛），
     不属于缓存；因此故意留在仓库根、不放进 `out/`。
-- **ABI 只在 MSVC 族分叉**：`msvc_*`、`win_clang_cl_*`、`win_clang_msvc_*` 的 Debug(`/MDd`)
+- **ABI 只在 MSVC 族分叉**：`win_msvc_*`、`win_clang_cl_*`、`win_clang_msvc_*` 的 Debug(`/MDd`)
   与 Release(`/MD`) 包不能互换，其余族 Debug 只多 `-g`。
 - **只发布 `gtest`**（`BUILD_GMOCK=OFF`）：`gmock` 需要额外依赖，且当前没有消费方。
 - **18 个预设**：`<平台>_<编译器>_{debug,release}`，见「预设」表。
@@ -131,9 +131,9 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256   # 校验
   顶层没有 install 规则，所以 Makefile 生成器上没有 `install` 目标），不调用 `script/cmake_tools.sh`。
 - **触发**：推 `v*` tag 时构建全部预设并发布 Release；push/PR 到 `master` 和手动 `workflow_dispatch` 只上传 artifacts。
 - **CI 预设**（10 个）：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
-  `msvc_x64_debug`、`msvc_x64_release`、`msvc_x86_debug`、`msvc_x86_release`、
+  `win_msvc_x64_debug`、`win_msvc_x64_release`、`win_msvc_x86_debug`、`win_msvc_x86_release`、
   `linux_gnu_release`、`linux_clang_release`、`darwin_clang_release`。
-- **为什么只有 MSVC ABI 出 debug 包**：`msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 在 Debug 下用
+- **为什么只有 MSVC ABI 出 debug 包**：`win_msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 在 Debug 下用
   `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用必然 LNK2038，必须双份；MinGW / Linux / macOS
   的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，所以只出 release。消费方用 Debug 构建时
   `ThirdPartyBuildConfig.cmake` 会自动退让到同族 `_release` 包（配置日志只打印选中的包目录）。
@@ -142,8 +142,8 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256   # 校验
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
   - MinGW：用 MSYS2 `pacman` 装 `mingw-w64-x86_64-{gcc,make}`，把 `C:\msys64\mingw64\bin` 加入 PATH。
 - **不需要 MSVC 环境**：clang-cl 会自己定位 MSVC 的 `INCLUDE/LIB`（走注册表），所以 CI 里没有
-  `vcvars`，也不 `source script/load_msvc_env.sh`（那个脚本只服务本地的 `msvc_*` 预设）。
-- **不进 CI**：`msvc_x64|x86_{debug,release}`（cl.exe + Ninja 必须先导入 vcvars）、
+  `vcvars`，也不 `source script/load_msvc_env.sh`（那个脚本只服务本地的 `win_msvc_*` 预设）。
+- **不进 CI**：`win_msvc_{x64,x86}_{debug,release}`（cl.exe + Ninja 必须先导入 vcvars）、
   `win_clang_msvc_*` 与 `win_clang_mingw_*`（依赖本机 clang/clang++ 与 MinGW sysroot），
   这三族仍在本地用 `script/load_msvc_env.sh` + `cmake --preset` 构建，产物同样用 `package.sh` 打包。
   其中 `win_clang_*` 预设要求 `clang.exe` / `clang++.exe` **在 PATH 里**（toolchain 文件只写文件名，
@@ -165,7 +165,7 @@ git push origin v1.3.0     # 触发 workflow，完成后 Release 附件里是 10
 ```
 
 CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` ↔ `1.3.0`），不一致直接失败，
-避免打错版本号；包名里的版本与 tag 完全相同（`ThirdPartyBuild-msvc_x64_release-v1.3.0.zip`）。
+避免打错版本号；包名里的版本与 tag 完全相同（`third_party_build-win_msvc_x64_release-v1.3.0.zip`）。
 打包后还有一道 `Verify manifest against pins`：直接复核压缩包里 manifest 记录的各包版本与
 `GTEST_GIT_TAG`/`CJSON_GIT_TAG`/`SQLITE3_VERSION` 一致。
 
@@ -179,7 +179,7 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` �
 
 | 预设 | 是否由 CI 产出 | 说明 |
 | --- | --- | --- |
-| `msvc_x64_debug`、`msvc_x64_release`、`msvc_x86_debug`、`msvc_x86_release` | 是 | `msvc` 编译器族（`ilammy/msvc-dev-cmd` 导入 vcvars，`arch` 跟着 preset 走） |
+| `win_msvc_x64_debug`、`win_msvc_x64_release`、`win_msvc_x86_debug`、`win_msvc_x86_release` | 是 | `msvc` 编译器族（`ilammy/msvc-dev-cmd` 导入 vcvars，`arch` 跟着 preset 走） |
 | `win_clang_cl_debug`、`win_clang_cl_release` | 是 | clang-cl（≥22，CI 里 `choco` 装 LLVM 22） |
 | `win_mingw_release`、`linux_gnu_release`、`linux_clang_release`、`darwin_clang_release` | 是 | 各平台 release |
 | `win_clang_msvc_{debug,release}`、`win_clang_mingw_{debug,release}`、`win_mingw_debug`、其余 `*_debug` | 否 | 本地构建（`win_clang_*` 需要 PATH 里有 clang/clang++ 与 MinGW sysroot；后者非 MSVC ABI，不需要 debug 包） |
@@ -269,12 +269,12 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 
 - **包根目录解析顺序**：显式 `THIRD_PARTY_BUILD_ROOT` → 已定义的 `CMAKE_THIRD_PARTY_PATH` → 本文件所在目录的上一级。
 - **单预设目录**（目录名就是预设名，如解压后的包根目录、把脚本拷进 `cmake/` 的
-  `third_party/msvc_x64_release`）：直接用，不做推断。
+  `third_party/win_msvc_x64_release`）：直接用，不做推断。
 - **多预设父目录**（`third_party/`、`release/`）：自动挑预设，顺序 = `THIRD_PARTY_BUILD_PRESET` 显式指定 →
-  按消费方编译器/构建类型推断（MSVC x64 → `msvc_x64_*`、clang-cl → `win_clang_cl_*`、
+  按消费方编译器/构建类型推断（MSVC x64 → `win_msvc_x64_*`、clang-cl → `win_clang_cl_*`、
   MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`…，`CMAKE_BUILD_TYPE` 含 `debug` 取 `_debug`）
   → 同族/同类型退让 → 唯一候选；都不行则报错并列出可用预设。
-  选中后只打印一行包目录：`ThirdPartyBuild: E:/code/third-party-build/release/msvc_x64_release`。
+  选中后只打印一行包目录：`ThirdPartyBuild: E:/code/third-party-build/release/win_msvc_x64_release`。
   **脚本不读消费方的 `CMAKE_PRESET`**：它未必等于 ThirdPartyBuild 的预设名，也可能与实际构建类型矛盾
   （例如 `-DCMAKE_PRESET=xxx_release` 配 Debug），拿它选包会绕过 MSVC ABI 护栏；
   需要钉死预设时用 `THIRD_PARTY_BUILD_PRESET`。

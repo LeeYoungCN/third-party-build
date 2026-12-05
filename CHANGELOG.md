@@ -8,6 +8,33 @@ CI 会校验 tag 与版本号一致。
 > `third-party-build`。本文件历史条目中已删除的旧文件/旧 target/旧变量仍按当时的名字书写
 > （`third_lib.cmake`、`third_lib::cjson` 等）。
 
+## [未发布]（计划 1.4.0）
+
+**破坏性变更**：4 个 MSVC 预设统一加 `win_` 前缀（`msvc_*` → `win_msvc_*`），与 Origin 侧的预设名对齐。
+Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此下一版 Release 附件名、
+`release/<preset>` 目录名、路由脚本选中的包路径都随之变化。发版时同步把
+`CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 升到 `1.4.0` 并打 tag `v1.4.0`。
+
+### 变更
+
+- 预设：`msvc_base` → `win_msvc_base`，`msvc_{x64,x86}_{debug,release}` →
+  `win_msvc_{x64,x86}_{debug,release}`，buildPreset 同步为 `win_msvc_*_build`；displayName 加 `Win ` 前缀。
+  `win_clang_*`、`win_mingw_*`、`linux_*`、`darwin_*` 不变。
+- `cmake/config/ThirdPartyBuildConfig.cmake`：MSVC 族名改为 `win_msvc_x64` / `win_msvc_x86`，
+  MSVC ABI 判断改为 `^win_msvc_`（`release/cmake/` 下的副本由 `script/refresh_config_file.sh` 重新生成）。
+- `cmake/preset_info.cmake`：无 `CMAKE_PRESET` 时推断出的预设名同步为 `win_msvc_*`，保证与
+  `CMakePresets.json` 和 `release/<preset>` 目录名一致。
+- CI 矩阵（4 个 MSVC 项）、`script/cmake_tools.sh` 的默认预设/preset 数组/`case` 分支、
+  `script/package.sh`、`script/update_release.sh` 的 preset 数组同步。
+- `README.md`、`docs/usage.md` 的示例、预设表、路由说明同步；包名示例改为实际的
+  `third_party_build-<preset>-<tag>.zip` 格式。
+
+### 升级注意
+
+- 下游（Origin）需把 pin 的 ThirdPartyBuild 版本升到 `v1.4.0`，并改用 `win_msvc_*` 预设名；
+  旧的 `release/msvc_*`、`out/build/msvc_*`、`out/external/msvc_*` 目录不会被自动识别，可手动删除。
+- 同一 preset 目录名在 Debug/Release 之间仍不可互换（MSVC ABI 护栏不变）。
+
 ## [1.3.0] - 2026-11-29
 
 新增 sqlite3（静态库 + 动态库 + 命令行），并保持预编译产物 + manifest 的发布方式不变。

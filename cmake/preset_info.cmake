@@ -17,10 +17,10 @@ if (NOT CMAKE_PRESET)
     if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
         if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             # clang-cl：MSVC 变量为真，但编译器是 Clang，必须先判掉，
-            # 否则会被当成 MSVC 而和 msvc_* 的安装目录撞车。
+            # 否则会被当成 MSVC 而和 win_msvc_* 的安装目录撞车。
             set(RAW_CMAKE_PRESET "Win_Clang_Cl_${CMAKE_BUILD_TYPE}")
         elseif (MSVC)
-            set(RAW_CMAKE_PRESET "MSVC_${ARCHITECTURE}_${CMAKE_BUILD_TYPE}")
+            set(RAW_CMAKE_PRESET "Win_MSVC_${ARCHITECTURE}_${CMAKE_BUILD_TYPE}")
         elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             if (_clang_target MATCHES "mingw")
                 set(RAW_CMAKE_PRESET "Win_Clang_MinGW_${CMAKE_BUILD_TYPE}")

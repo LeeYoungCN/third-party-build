@@ -27,10 +27,10 @@
 #   1. 定位包根目录：THIRD_PARTY_BUILD_ROOT → CMAKE_THIRD_PARTY_PATH → 本文件位置的上一级；
 #   2. 根目录是多预设父目录（<root>/<preset>/，预设目录名以 _debug/_release 结尾）时，
 #      按消费方的编译器与构建类型挑预设：
-#      MSVC→msvc_x64_*、clang-cl→win_clang_cl_*、Clang+MSVC ABI→win_clang_msvc_*、
+#      MSVC→win_msvc_x64_*、clang-cl→win_clang_cl_*、Clang+MSVC ABI→win_clang_msvc_*、
 #      MinGW→win_mingw_*、Linux GNU→linux_gnu_*、Linux Clang→linux_clang_*、macOS→darwin_clang_*；
 #      构建类型不匹配时：
-#        - MSVC ABI（msvc_* / win_clang_cl_* / win_clang_msvc_*）不允许退让（/MDd 与 /MD 不兼容）；
+#        - MSVC ABI（win_msvc_* / win_clang_cl_* / win_clang_msvc_*）不允许退让（/MDd 与 /MD 不兼容）；
 #        - MinGW / Linux / macOS 的 Debug 与 Release ABI 相同（Debug 只多 -g），可以退让；
 #   3. 把 <root>/googletest、<root>/cjson 与 <root>/sqlite3 加进 CMAKE_PREFIX_PATH，之后消费方用标准
 #      find_package 即可（cJSON 的导出文件在构建阶段已被改写成可重定位，见
@@ -86,9 +86,9 @@ function(_third_party_build_preset_family out_var)
     if (WIN32)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
             if (CMAKE_SIZEOF_VOID_P EQUAL 4)
-                set(_family "msvc_x86")
+                set(_family "win_msvc_x86")
             else()
-                set(_family "msvc_x64")
+                set(_family "win_msvc_x64")
             endif()
         elseif (MSVC)
             # clang-cl：MSVC 变量为真，但编译器 ID 是 Clang
@@ -132,7 +132,7 @@ endfunction()
 #   MinGW / Linux / macOS：Debug 只多 -g（libstdc++ 运行时相同），ABI 不分叉，可以退让。
 function(_third_party_build_preset_msvc_abi family out_var)
     set(_msvc_abi FALSE)
-    if (family MATCHES "^msvc_"
+    if (family MATCHES "^win_msvc_"
             OR family STREQUAL "win_clang_cl"
             OR family STREQUAL "win_clang_msvc")
         set(_msvc_abi TRUE)
