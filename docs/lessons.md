@@ -7,6 +7,43 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-12-06 发布 job 里 gh 命令必须给 `GH_REPO`：job 不 checkout 时没有 git remote 可推断
+
+**现象**
+- 发 v1.4.0 时 CI 的 `Publish release` 失败，日志是
+  `failed to run git: fatal: not a git repository (or any of the parent directories): .git`，
+  `gh release create` 连试 3 次都在 1 秒内失败，Release 完全没建出来，下游 Origin 下载 404。
+- 同一个 job 里 `Delete existing release for this tag` 看起来"成功"，但它用的是
+  `if gh release view ... >/dev/null 2>&1; then`，同样报这个错只是被吞进 else 分支，
+  于是"重发 tag 前先删旧 Release"实际上从来没执行过。
+
+**根因**
+- `gh` 在没给 `--repo` / 没给 `GH_REPO` 时，从工作目录的 git remote 推断仓库；`Publish release`
+  job 只 `download-artifact`、没有 `actions/checkout`，目录不是 git 仓库，所有 gh 命令都在
+  参数解析阶段就失败。
+- 之前的本地验证用 stub `gh`（只 `printf` 模拟调用顺序），不模拟"从 remote 推断仓库"，
+  所以没暴露这个问题。
+
+**修复/规避**
+- 给 `Delete existing release for this tag` 与 `Publish release` 两个 step 加
+  `GH_REPO: ${{ github.repository }}`，所有 gh 子命令自动走这个仓库，不依赖 git 工作目录。
+- 不 checkout 整个仓库来"修"（只为 gh 拉一遍源码没必要）；该 env 是 gh 官方支持的做法。
+- 同类 job（artifact 汇总、发布、清理）只要不 checkout，都要显式给 `GH_REPO`。
+
+**验证方式**
+- 重推 tag 触发 run：`Publish release` 成功，`gh release view --json assets` 列出 31 个附件
+  （10 个预设 × (包 + `.sha256` + `.manifest.json`) + `SHA256SUMS.txt`）；
+  `https://api.github.com/repos/LeeYoungCN/third-party-build/releases/tags/v1.4.0` 返回 200。
+
+**适用范围**
+- 只适用于 GitHub Actions 里"下载 artifact 后发布/清理"这类不 checkout 的 job，
+  以及任何 `GH_TOKEN` 已给但 `gh` 报 `not a git repository` 的场景。
+- 与 Windows/PowerShell、本地开发无关；本地开发目录本来就是 git 仓库，不需要 `GH_REPO`。
+
+**关联**
+- 提交 `92aa505 ci(release): gh 命令改用 GH_REPO，不依赖 git remote`；
+  上游失败 run #34/#36（`softprops/action-gh-release` 报 other side closed 只是 #34 的表象）。
+
 ## 2026-12-05 接入脚本改成零输入：包目录由脚本位置决定，预设名复用 preset_info 的同一份函数
 
 **现象**
