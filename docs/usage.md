@@ -83,9 +83,9 @@ cmake --build --preset win_msvc_x64_debug_build   # 构建（targets 只有 all�
 - 生成物按“删除代价”分三层（都在 `.gitignore` 里），不要混着删：
   - **缓存层 `out/`**：随时可删，删了只损失时间。
     - `out/build/<preset>`：本工程自己的构建目录，改父 `CMakeLists.txt`/`cmake/**` 就要重配；
-    - `out/external/<preset>/<repo>/{build,prefix,stamp}`：三方仓的 BINARY_DIR、PREFIX、步骤标记，
-      删了要重新 configure + 编译（有本地源码时不重新下载）。`build/prefix/stamp` 必须同生共死
-      （只删 build 而留 stamp，ExternalProject 会认为步骤已完成然后在空目录里失败）；
+    - `out/external/<preset>/<repo>/{build,prefix}`：三方仓的 BINARY_DIR 与 PREFIX，步骤标记在
+      `build/.stamp/`（删 `build/` 即删进度，不留残局）；删了要重新 configure + 编译（有本地源码时
+      不重新下载）。`build/` 与 `prefix/` 一起删即可；
     - `out/pkg`：打包输出。
   - **产物层 `release/<preset>/`**：可重建，但别顺手删。它是交付物、也是对外路径契约：
     origin 的 `third_party` junction 指向它，`script/package.sh` 和 CI 都从这里取产物，
@@ -104,7 +104,7 @@ cmake --build --preset win_msvc_x64_debug_build   # 构建（targets 只有 all�
 
 # 清理（默认只删本工程构建目录，不动三方仓状态和 release/<preset>）
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean              # = --clean=build
-./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=external     # 删 out/external/<preset>（三方仓 build/prefix/stamp，需重新下载编译）
+./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=external     # 删 out/external/<preset>（三方仓 build（含 .stamp）/prefix，需重新下载编译）
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=install      # 会删 release/<preset>（本地产物，可重建）
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=all          # 以上全删
 ```
@@ -545,7 +545,7 @@ Ninja 生成器不会加载 vcvars（只影响 `win_msvc_*` 预设；CI 用 clan
 
 **4）`--clean` 把 `release/<preset>` 删了**
 `release/<preset>` 是本地构建产物（不进 git）。`--clean` 默认只删 `out/build/<preset>`；
-`--clean=external` 删 `out/external/<preset>`（三方仓 build/prefix/stamp，删了要重新下载编译）；
+`--clean=external` 删 `out/external/<preset>`（三方仓 build（含 .stamp）/prefix，删了要重新下载编译）；
 `--clean=install` / `--clean=all` 会删 `release/<preset>`，脚本会先打印 warning。误删后重新构建该预设，
 或从 GitHub Release 下载对应压缩包解压。
 
@@ -620,7 +620,7 @@ Ninja 生成器不会加载 vcvars（只影响 `win_msvc_*` 预设；CI 用 clan
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；仅网络类错误自动重试 |
 | `release/<preset>/` | **产物层**（**不进 git**）：交付产物 `cjson/`、`googletest/`、`sqlite3/`；origin junction、打包、CI 都指这里 |
 | `out/build/<preset>/` | **缓存层**（**不进 git**）：本工程自己的构建目录 |
-| `out/external/<preset>/<repo>/{build,prefix,stamp}/` | **缓存层**（**不进 git**）：三方仓中间状态；build/prefix/stamp 必须一起删，`--clean=external` 就是删这个目录 |
+| `out/external/<preset>/<repo>/{build,prefix}/` | **缓存层**（**不进 git**）：三方仓中间状态，步骤标记在 `build/.stamp/`；`--clean=external` 就是删这个目录 |
 | `out/pkg/` | **缓存层**（**不进 git**）：打包输出 |
 | `code/<repo>/` | **源码输入层**（**不进 git**）：本地源码优先，否则 clone；sqlite3 是解压后的 amalgamation；删了要重新下载 |
 | `release/cmake/` | 唯一一份接入目录（`ThirdPartyBuildConfig.cmake` + `preset_info.cmake`）：消费方整目录拷成 `third_party/cmake/` 后直接 include |

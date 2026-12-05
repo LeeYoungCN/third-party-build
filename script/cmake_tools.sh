@@ -45,7 +45,7 @@ preset_array=("")
 
 cmake_source_dir="${ROOT_DIR}"
 cmake_build_dir=""
-cmake_install_dir=""
+cmake_install_prefix=""
 cmake_build_type=""
 cmake_toolchain_file=""
 cmake_generator=""
@@ -64,7 +64,7 @@ function print_help() {
     echo "    -c, --clean[=<clean-type>]         Clean build cache. Default clean build."
     echo "                                       Types: build(default), external, install, all"
     echo "                                       WARN: external/all 会删除 out/external/<preset>"
-    echo "                                             三方仓 build/prefix/stamp，需重新下载编译；"
+    echo "                                             三方仓 build（含 .stamp）/prefix，需重新下载编译；"
     echo "                                             install/all 会删除 release/<preset> 交付目录"
     echo ""
     echo "    -s, --preset[=<preset-name>]       CMake configure preset."
@@ -104,9 +104,8 @@ function clean_env() {
     case "${arg_clean_type}" in
     all)
         rm_dir "${build_dir}"
-        # 三方仓的 build/prefix/stamp 必须一起删：只删 build 树而留下 stamp，
-        # ExternalProject 会认为步骤已完成，然后在空目录里构建并失败。
-        print_log "Remove external project state [${external_dir}] (三方仓 build/prefix/stamp), 需要重新下载编译。" warning
+        # 三方仓的 build（含 .stamp）/prefix 必须一起删。
+        print_log "Remove external project state [${external_dir}] (三方仓 build（含 .stamp）/prefix), 需要重新下载编译。" warning
         rm_dir "${external_dir}"
         print_log "Remove install dir [${install_dir}] (交付产物), 需要重新构建并 install。" warning
         rm_dir "${install_dir}"
@@ -115,7 +114,7 @@ function clean_env() {
         rm_dir "${build_dir}"
         ;;
     external)
-        print_log "Remove external project state [${external_dir}] (三方仓 build/prefix/stamp), 需要重新下载编译。" warning
+        print_log "Remove external project state [${external_dir}] (三方仓 build（含 .stamp）/prefix), 需要重新下载编译。" warning
         rm_dir "${external_dir}"
         ;;
     install)
@@ -205,6 +204,7 @@ function init_cmake_preset() {
         cmake_preset="${arg_preset}"
     fi
     cmake_build_dir="${BUILDCACHE_ROOT_DIR}/${cmake_preset}"
+    external_build_dir="${EXTERNAL_ROOT_DIR}/${cmake_preset}"
 }
 
 function init_cmake_configure_param() {
@@ -279,7 +279,7 @@ function init_cmake_configure_param() {
         ;;
     esac
 
-    cmake_install_dir="${INSTALL_ROOT_DIR}/${cmake_preset}"
+    cmake_install_prefix="${INSTALL_ROOT_DIR}/${cmake_preset}"
 
     if [ -n "${env_param_file}" ]; then
         # shellcheck disable=SC1090
@@ -316,6 +316,7 @@ function init_cmake_env() {
 
 function cmake_configure() {
     rm_dir "${cmake_build_dir}"
+
     init_cmake_configure_param
 
     if cmake \
@@ -324,7 +325,7 @@ function cmake_configure() {
         -G "${cmake_generator}" \
         -DCMAKE_TOOLCHAIN_FILE="${cmake_toolchain_file}" \
         -DCMAKE_BUILD_TYPE="${cmake_build_type}" \
-        -DCMAKE_INSTALL_PREFIX="${cmake_install_dir}" \
+        -DCMAKE_INSTALL_PREFIX="${cmake_install_prefix}" \
         -DCMAKE_PRESET="${cmake_preset}" \
         -DENV_PARAM_FILE="${env_param_file}"; then
         print_log "[${cmake_preset}] CMake configuration success." info

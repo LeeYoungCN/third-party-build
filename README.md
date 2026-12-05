@@ -65,7 +65,7 @@
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到本地的 `release/cmake/`（并删除过期片段） |
 | `release/<preset>/` | **产物层**（**不进 git**）：交付产物 `cjson/`、`googletest/`、`sqlite3/`，可整目录拷给消费方或打包；origin 的 junction 与 CI 都指这里 |
 | `out/build/<preset>/` | **缓存层**（**不进 git**）：本工程自己的构建目录（CMakeCache/生成器文件/`third_party_build.conf`） |
-| `out/external/<preset>/<repo>/{build,prefix,stamp}/` | **缓存层**（**不进 git**）：三方仓的中间状态（BINARY_DIR、ExternalProject PREFIX、步骤标记）；`build/prefix/stamp` 必须同生共死，删一个就要三个一起删 |
+| `out/external/<preset>/<repo>/{build,prefix}/` | **缓存层**（**不进 git**）：三方仓的中间状态（BINARY_DIR、ExternalProject PREFIX）；步骤标记在 `build/.stamp/`，删 `build/` 即删进度，`build/` 与 `prefix/` 一起删即可 |
 | `out/pkg/` | **缓存层**（**不进 git**）：`script/package.sh` 的打包输出 |
 | `code/<repo>/` | **源码输入层**（**不进 git**）：优先用本地源码，否则 clone；sqlite3 是解压后的 amalgamation。里面可能有你手改过的源码，删了要重新下载，不要当缓存随手删 |
 | `docs/usage.md` | 使用说明：构建/刷新、消费方接入、打包发布、常见问题（同时作为压缩包里的 `USAGE.md`） |
@@ -84,8 +84,8 @@
 - **三层目录，删除代价完全不同**：
   - `out/` **缓存层**：随时可删。`out/build/<preset>/` 是本工程构建目录，改父
     `CMakeLists.txt`/`cmake/**` 就得重配（秒级）；`out/external/<preset>/<repo>/` 是三方仓的
-    build/prefix/stamp，删了要重新 configure + 编译（分钟级，有本地源码时不重新下载）；
-    `out/pkg/` 是打包输出。`--clean=build` 只清本工程，`--clean=external` 清某个预设的三方仓状态。
+    build/prefix（步骤标记在 `build/.stamp/`），删了要重新 configure + 编译（分钟级，有本地源码时
+    不重新下载）；`out/pkg/` 是打包输出。`--clean=build` 只清本工程，`--clean=external` 清某个预设的三方仓状态。
   - `release/` **产物层**：可重建，但别顺手删——`release/<preset>/<repo>` 是交付物，对外是路径契约：
     origin 的 `third_party` junction 指向它、`script/package.sh` 从这里打包、CI 从这里取产物，
     `release/cmake/` 还是消费方接入脚本的唯一一份。只有 `--clean=install` / `--clean=all`

@@ -7,7 +7,8 @@ set(GTEST_PREFIX_DIR    ${GTEST_ROOT_DIR}/prefix)
 set(GTEST_SRC_DIR       ${EXTERNAL_CODE_DIR}/${GTEST_NAME})
 set(GTEST_BUILD_DIR     ${GTEST_ROOT_DIR}/build)
 set(GTEST_INSTALL_DIR   ${EXTERNAL_INSTALL_DIR}/${GTEST_NAME})
-set(GTEST_STAMP_DIR     ${GTEST_ROOT_DIR}/stamp)
+# 步骤标记放在 BINARY_DIR 下：删 build 树就等于删了进度，不会留下"有 stamp 没 build"的残局。
+set(GTEST_STAMP_DIR     ${GTEST_BUILD_DIR}/.stamp)
 
 set(GTEST_GIT_URL "https://github.com/google/googletest.git")
 set(GTEST_GIT_TAG "v1.18.0")

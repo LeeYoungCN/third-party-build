@@ -48,14 +48,14 @@ set(THIRD_PARTY_BUILD_EXTERNAL_PROJECTS cjson googletest sqlite3)
 #
 # 生命周期分两类，不要混：
 #   - out/build/<preset>          本工程自己的构建目录（改父 CMakeLists/cmake/** 就重建，秒级）；
-#   - out/external/<preset>/...   三方仓的 build/prefix/stamp（只有改 GIT_TAG/CMAKE_ARGS
-#                                 或删 stamp 才重建，分钟级）——三者必须同生共死：
-#                                 删了 build 树却留着 stamp，ExternalProject 会跳过步骤后失败。
+#   - out/external/<preset>/...   三方仓的 build/prefix（只有改 GIT_TAG/CMAKE_ARGS
+#                                 或删 build 树才重建，分钟级）——两者同生共死。
 #
 #   EXTERNAL_ROOT_DIR   三方仓中间状态的总根 out/external/<preset>/，每个仓库一个子目录：
-#                         <repo>/build/   BINARY_DIR：该仓库自己的 CMake 构建树
+#                         <repo>/build/   BINARY_DIR：该仓库自己的 CMake 构建树，含步骤标记
+#                                         .stamp/（ExternalProject 靠它判断哪一步已完成；
+#                                         标记放在 build 树里，删 build 即删进度，不会有残局）
 #                         <repo>/prefix/  ExternalProject PREFIX：下载/配置/构建脚本与临时文件
-#                         <repo>/stamp/   构建步骤标记，ExternalProject 靠它判断哪一步已完成
 #                       "删掉某个库的全部状态" = 删 out/external/<preset>/<repo>。
 #   EXTERNAL_CODE_DIR   三方仓的源码目录 code/<repo>（在仓库根，故意不放进 out/：
 #                       里面可能是你手改过的源码，不是可随意删除的中间产物）。

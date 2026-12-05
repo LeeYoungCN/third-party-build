@@ -6,7 +6,8 @@ set(CJSON_PREFIX_DIR    ${CJSON_ROOT_DIR}/prefix)
 set(CJSON_SRC_DIR       ${EXTERNAL_CODE_DIR}/${CJSON_NAME})
 set(CJSON_BUILD_DIR     ${CJSON_ROOT_DIR}/build)
 set(CJSON_INSTALL_DIR   ${EXTERNAL_INSTALL_DIR}/${CJSON_NAME})
-set(CJSON_STAMP_DIR     ${CJSON_ROOT_DIR}/stamp)
+# 步骤标记放在 BINARY_DIR 下：删 build 树就等于删了进度，不会留下"有 stamp 没 build"的残局。
+set(CJSON_STAMP_DIR     ${CJSON_BUILD_DIR}/.stamp)
 
 set(CJSON_GIT_URL "https://github.com/DaveGamble/cJSON.git")
 set(CJSON_GIT_TAG "v1.7.19")

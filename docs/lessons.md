@@ -159,6 +159,9 @@
   专门清三方仓状态，`--clean=all` 三者（本工程、三方仓、`release/<preset>`）一起清。
 - `code/<repo>`（源码）刻意留在仓库根、不放进 `out/`：它可能是手改过的工作副本，不属于可随意
   删除的中间产物。
+- **2026-12-06 更新**：步骤标记进一步并入 BINARY_DIR，路径变成
+  `out/external/<preset>/<repo>/{build/.stamp,prefix}`——删 `build/` 就等于删进度，结构上杜绝
+  “有 stamp 没 build”（三个 `external_project/*.cmake` 的 `*_STAMP_DIR` 指向 `${*_BUILD_DIR}/.stamp`）。
 
 **验证方式**
 - 改完在 `msvc_x64_debug` 上跑 `cmake_tools.sh --configure --build --install`，确认生成的是
