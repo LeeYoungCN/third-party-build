@@ -22,14 +22,25 @@
 **修复/规避**
 - 包目录只由脚本位置决定，**只做一层路由**：`<third_party>/cmake/` → `<third_party>/<preset>`；
   该目录不存在直接 `FATAL_ERROR`（提示先构建该预设），不再回退到包根、不去相邻目录猜。
-  判断**只看一个预设目录在不在**，不枚举 `cjson`/`googletest`/`sqlite3` —— 包里删过包也照样能用。
-  删掉 `THIRD_PARTY_BUILD_ROOT` / `CMAKE_THIRD_PARTY_PATH` / `THIRD_PARTY_BUILD_PRESET` 三个入口和整条候选链。
+  判断**只看一个预设目录在不在**，不枚举包名 —— 包里删过包也照样能用（唯一例外是识别 1.3.0 的包根
+  布局，见下一条）。删掉 `THIRD_PARTY_BUILD_ROOT` / `CMAKE_THIRD_PARTY_PATH` /
+  `THIRD_PARTY_BUILD_PRESET` 三个入口和整条候选链。
+- 1.3.0 的包布局要单独兼容：老压缩包把包内容放在 `<preset>/` 下、脚本在 `<preset>/cmake/`，此时脚本的
+  上一级目录就是包根。判据用“上一级目录里存在任一包目录”（`EXISTS .../cjson OR .../googletest OR
+  .../sqlite3`），任一即可、不要求三个齐全，命中就直接用该目录并把 `THIRD_PARTY_BUILD_PRESET` 置空；
+  没命中才走推断分支。这样老包不用重新解压，多预设父目录的行为也不变。
 - 预设名不再有第二份实现：`cmake/preset_info.cmake` 顶部改成 `third_party_build_preset_name(<out>)` 函数，
   文件尾部仍给本仓顶层构建用（推断 `CMAKE_PRESET` + `ARCHITECTURE`）。接入脚本把
   `include(preset_info.cmake)` 放进一个函数里，副作用（`CMAKE_PRESET`/`ARCHITECTURE`）被函数作用域关住，
   消费方工程看不到；`set(_third_party_build_quiet TRUE)` 只是让推断行别打印。
 - 顺带统一命名：`Debug → _debug`，其余（`Release`/`RelWithDebInfo`/空/多配置首个）→ `_release` —— 发布目录
-  只有这两种后缀，原来直接拼 `CMAKE_BUILD_TYPE` 会拼出不存在的目录。
+  只有这两种后缀，原来直接拼 `CMAKE_BUILD_TYPE` 会拼出不存在的目录。规则收敛在
+  `cmake/preset_info.cmake` 一处（先算 `_family` 再拼 `_kind`），消费方与本仓共用。
+- 非 MSVC ABI 族（`win_mingw_*`、`win_clang_mingw`、`linux_*`、`darwin_*`）发布物只有 release，
+  但本地可能自己构建过 `*_debug`（`CMakePresets.json` 仍保留这些预设）。所以接入脚本在
+  `<推断出的预设>_debug` 目录不存在时才退回同族 `_release`：**只退一次、不枚举、不链式**，
+  判据 `NOT preset MATCHES "^(win_msvc_|win_clang_cl_|win_clang_msvc_)"`（MSVC ABI 不退，/MDd 与 /MD
+  不能混用）。之前把非 MSVC 族在推断层直接定成 `_release` 的做法会让本地 debug 包永远选不到，已废弃。
 - 库缺失不再由接入脚本检查：`<root>/{cjson,googletest,sqlite3}` 无条件进 `CMAKE_PREFIX_PATH`，
   不存在的条目 `find_package` 会跳过并报出找过的路径。
 - 发布物从“一个文件”变成“一个目录”：`release/cmake/` 同时有 `ThirdPartyBuildConfig.cmake` 与
@@ -42,6 +53,8 @@
 - `cmake -S/-B` 冒烟（MSVC 环境 + `fake/win_msvc_x64_{debug,release}`）：Debug→`win_msvc_x64_debug`、
   Release→`win_msvc_x64_release`、`RelWithDebInfo`→`win_msvc_x64_release`（归一化生效）；
   目录不存在 → `FATAL_ERROR`，且只打印选中的包目录一行。
+- 1.3.0 布局冒烟：把接入脚本放到 `fake/<preset>/cmake/`、包内容放在 `fake/<preset>/` 下，
+  输出应直接是 `fake/<preset>`，且 `THIRD_PARTY_BUILD_PRESET` 为空。
 - 包是否存在的校验也删了：`<root>/{cjson,googletest,sqlite3}` 无条件进 `CMAKE_PREFIX_PATH`，
   不存在的条目 `find_package` 会跳过，包缺失时由它自己报出找过的路径（原先那个
   “下没有 cjson/googletest/sqlite3” 的 `FATAL_ERROR` 和 `THIRD_PARTY_BUILD_AVAILABLE_PACKAGES`

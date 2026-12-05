@@ -9,16 +9,23 @@
 #
 # 它按**消费方自己的**编译器与构建类型推断预设名（与 cmake/preset_info.cmake 同一份实现），
 # 包目录就是 `<本文件>/../<preset>/{cjson,googletest,sqlite3}`，加进 CMAKE_PREFIX_PATH。
-# 这个目录不存在就直接报错，不做回退、也不去别处找。Release 压缩包解压到 `third_party/` 后
-# 天然就是这个布局：
+# 这个目录不存在就直接报错，唯一的例外是非 MSVC ABI 族（MinGW / Linux / macOS）：它们的发布物只有
+# release，推断出 `*_debug` 而目录不在时会退回同族 `*_release`（只退一次，不枚举、不链式；本地自己
+# 构建过 `*_debug` 则优先用它）。Release 压缩包解压到 `third_party/` 后天然就是这个布局：
 #   <third_party>/cmake/ThirdPartyBuildConfig.cmake   → <third_party>/<preset>/{cjson,...}
+#
+# 例外：1.3.0 的压缩包（以及 `cp -a release/<preset> third_party/<preset>` 这种拷贝）把包内容
+# 直接放在 `<preset>/` 下、脚本在 `<preset>/cmake/`，那时本文件的上一级目录本身就是包根，
+# 直接用它、不推断预设：
+#   <third_party>/<preset>/cmake/ThirdPartyBuildConfig.cmake → <third_party>/<preset>/{cjson,...}
+#
 # 路径完全由本文件所在位置决定，不读任何变量（包括消费方的 CMAKE_PRESET——它未必等于
 # ThirdPartyBuild 的预设名，也可能与实际构建类型矛盾）。
 #
 # 输出变量：
 #   ThirdPartyBuild_VERSION / THIRD_PARTY_BUILD_VERSION   third_party_build 版本（生成时填入）
 #   THIRD_PARTY_BUILD_ROOT                                包目录
-#   THIRD_PARTY_BUILD_PRESET                              推断出的预设名
+#   THIRD_PARTY_BUILD_PRESET                              预设名（包根布局下为空字符串）
 
 include_guard(GLOBAL)
 
@@ -44,17 +51,40 @@ endfunction()
 
 get_filename_component(_third_party_build_dir "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
-# 只做一层路由：<本文件>/../<推断出的 preset> 就是包目录。没有回退，缺了就是没构建。
-_third_party_build_detect_preset(THIRD_PARTY_BUILD_PRESET)
-set(THIRD_PARTY_BUILD_ROOT "${_third_party_build_dir}/${THIRD_PARTY_BUILD_PRESET}")
-if (NOT IS_DIRECTORY "${THIRD_PARTY_BUILD_ROOT}")
-    message(FATAL_ERROR
-        "ThirdPartyBuild: 找不到包目录 ${THIRD_PARTY_BUILD_ROOT}\n"
-        "按本机编译器与构建类型推断出的预设是 ${THIRD_PARTY_BUILD_PRESET}；"
-        "请先构建该预设，或把 ${THIRD_PARTY_BUILD_PRESET}/ 目录放到 ${_third_party_build_dir}/ 下。")
+# 兼容 1.3.0 的布局：本文件的上一级目录里直接就有包（cjson/googletest/sqlite3，任一即可，
+# 包被删过也照样认），说明这个目录本身就是包根（`<preset>/` 目录里放包内容的形态）。
+# 此时不推断预设，直接用该目录。
+if (EXISTS "${_third_party_build_dir}/cjson"
+    OR EXISTS "${_third_party_build_dir}/googletest"
+    OR EXISTS "${_third_party_build_dir}/sqlite3")
+    set(THIRD_PARTY_BUILD_ROOT "${_third_party_build_dir}")
+    set(THIRD_PARTY_BUILD_PRESET "")
+else()
+    # 1.4.0 起的布局只做一层路由：<本文件>/../<推断出的 preset> 就是包目录。
+    _third_party_build_detect_preset(THIRD_PARTY_BUILD_PRESET)
+    set(THIRD_PARTY_BUILD_ROOT "${_third_party_build_dir}/${THIRD_PARTY_BUILD_PRESET}")
+    # 非 MSVC ABI 族（MinGW / Linux / macOS）发布物只有 release：本地没构建 *_debug 时退回同族
+    # *_release。只退这一次，不枚举、不链式。MSVC ABI 族不退（/MDd 与 /MD 不能混用）。
+    if (NOT IS_DIRECTORY "${THIRD_PARTY_BUILD_ROOT}"
+        AND THIRD_PARTY_BUILD_PRESET MATCHES "_debug$"
+        AND NOT THIRD_PARTY_BUILD_PRESET MATCHES "^(win_msvc_|win_clang_cl_|win_clang_msvc_)")
+        string(REGEX REPLACE "_debug$" "_release" _third_party_build_release "${THIRD_PARTY_BUILD_PRESET}")
+        if (IS_DIRECTORY "${_third_party_build_dir}/${_third_party_build_release}")
+            message(STATUS "ThirdPartyBuild: ${THIRD_PARTY_BUILD_PRESET} not built, using ${_third_party_build_release}")
+            set(THIRD_PARTY_BUILD_PRESET "${_third_party_build_release}")
+            set(THIRD_PARTY_BUILD_ROOT "${_third_party_build_dir}/${THIRD_PARTY_BUILD_PRESET}")
+        endif()
+    endif()
+    if (NOT IS_DIRECTORY "${THIRD_PARTY_BUILD_ROOT}")
+        message(FATAL_ERROR
+            "ThirdPartyBuild: 找不到包目录 ${THIRD_PARTY_BUILD_ROOT}\n"
+            "按本机编译器与构建类型推断出的预设是 ${THIRD_PARTY_BUILD_PRESET}；"
+            "请先构建该预设，或把 ${THIRD_PARTY_BUILD_PRESET}/ 目录放到 ${_third_party_build_dir}/ 下。"
+            "若是 1.3.0 那种解压到 <preset>/ 的包，请把 cmake/ 与包目录放成同级。")
+    endif()
 endif()
 
-# 三个包各占一层（<preset>/{cjson,googletest,sqlite3}），逐个加进 CMAKE_PREFIX_PATH；
+# 包目录下三个包各占一层（{cjson,googletest,sqlite3}），逐个加进 CMAKE_PREFIX_PATH；
 # 不存在的条目 find_package 会自己跳过，包缺失时的报错也由 find_package 给出。
 list(APPEND CMAKE_PREFIX_PATH
     "${THIRD_PARTY_BUILD_ROOT}/cjson"

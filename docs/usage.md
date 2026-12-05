@@ -240,9 +240,11 @@ target_link_libraries(demo_test PRIVATE GTest::gtest GTest::gtest_main)
 > CMake 包配置（googletest/cJSON/sqlite3 都有 `lib/cmake/...`）；sqlite3 不加 `CONFIG` 时仍可走
 > CMake 自带的 MODULE 模式 `FindSQLite3`，但拿不到 dll 路径。
 >
-> 前提：脚本必须在 `cmake/ThirdPartyBuildConfig.cmake` 这个位置（它的上一级就是包目录）。本仓只有一份
-> `release/cmake/`（由 `script/refresh_config_file.sh` 生成，里面是 `ThirdPartyBuildConfig.cmake` +
-> `preset_info.cmake`）；同步给消费方时整个目录拷成 `third_party/cmake/`。压缩包顶层也带着同一个目录（打包时注入）。
+> 前提：脚本必须在 `cmake/ThirdPartyBuildConfig.cmake` 这个位置。1.4.0 起的包是 `<third_party>/cmake/`
+> 与 `<third_party>/<preset>/` 同级；1.3.0 的老包（包内容就在 `<preset>/` 下、脚本在 `<preset>/cmake/`）
+> 也认，脚本直接用上一级目录当包目录。本仓只有一份 `release/cmake/`（由 `script/refresh_config_file.sh`
+> 生成，里面是 `ThirdPartyBuildConfig.cmake` + `preset_info.cmake`）；同步给消费方时整个目录拷成
+> `third_party/cmake/`。压缩包顶层也带着同一个目录（打包时注入）。
 
 ### 可用的 target
 
@@ -280,7 +282,11 @@ include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，�
 `<third_party>/cmake/` → `<third_party>/<preset>/{cjson,googletest,sqlite3}`，`<preset>` 由消费方自己的
 编译器与构建类型推断（见下表）。压缩包解压到 `third_party/` 后就是这个布局。
 
-该目录不存在时直接 `FATAL_ERROR`（提示先构建该预设，或把 `<preset>/` 放到 `third_party/` 下），
+兼容 1.3.0 的包布局：脚本的上一级目录里**直接就有包**（`cjson/`、`googletest/`、`sqlite3/` 任一）时，
+说明该目录本身就是包根（解压到 `<preset>/`、或 `cp -a release/<preset> third_party/<preset>` 的形态），
+此时不推断预设，直接用该目录，`THIRD_PARTY_BUILD_PRESET` 为空字符串。
+
+推断出的预设目录不存在时直接 `FATAL_ERROR`（提示先构建该预设，或把 `<preset>/` 放到 `third_party/` 下），
 **不做回退**、不去相邻目录猜；判断只看那一个预设目录在不在，**不枚举包名**（包里删掉某个包不影响定位，
 `find_package` 找不到时自然报错）。
 
@@ -301,8 +307,13 @@ include 目录、Windows 上的 import lib 与 dll 都由包配置设置好，�
 | Linux Clang | `linux_clang_*` |
 | Linux GCC | `linux_gnu_*` |
 
-构建类型后缀：`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则（含空值、`Release`、
-`RelWithDebInfo`、`MinSizeRel`、多配置生成器的首个配置）→ `_release`。
+构建类型后缀：`CMAKE_BUILD_TYPE` 含 `debug` → `_debug`，否则（含空值、`Release`、`RelWithDebInfo`、
+`MinSizeRel`、多配置生成器的首个配置）→ `_release`。
+
+非 MSVC ABI 族（`win_mingw_*`、`win_clang_mingw`、`linux_*`、`darwin_*`）的发布物只有 release：
+推断出 `*_debug` 但该目录不存在时，脚本**退回同族 `*_release`** 并打印一行
+`ThirdPartyBuild: <debug> not built, using <release>`（只退一次，不链式）。所以 Linux/macOS 上用
+Debug 构建可以直接接入；本地自己构建了 `win_mingw_debug/` 这类目录时，会优先用它。
 
 选中后只打印一行包目录路径，便于排查：
 
@@ -503,9 +514,10 @@ CI 会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` ↔ `1.3.0`
 | `win_clang_msvc_{debug,release}`、`win_clang_mingw_{debug,release}`、`win_mingw_debug`、其余 `*_debug` | 否 | 本地构建（前两者 preset 缓存了本机 clang 路径；后者非 MSVC ABI 不需要 debug 包） |
 
 非 MSVC ABI 的 `*_debug`（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
-`linux_clang_debug`、`darwin_clang_debug`）不再生成也不再分发；消费方在这些平台上用 Debug 构建时
-接入脚本会推断出对应 `*_debug` 目录，不存在就直接报错（见第 4 节），需要就先本地构建该预设，
-或者把消费方的构建类型换成 Release。预设仍留在 `CMakePresets.json`，需要时可以本地构建。
+`linux_clang_debug`、`darwin_clang_debug`）不再生成也不再分发；这些族 Debug 只多 `-g`、ABI 与 Release
+相同，接入脚本在 `*_debug` 目录不存在时退回同族 `*_release`（只退一次，见第 4 节），所以消费方在这些
+平台上用 Debug 构建不受影响；本地自己构建过 `*_debug` 则优先用它。预设仍留在 `CMakePresets.json`，
+需要时可以本地构建。
 
 ---
 

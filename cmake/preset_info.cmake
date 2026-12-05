@@ -2,6 +2,8 @@
 #
 #   third_party_build_preset_name(<out_var>)   # 例：win_msvc_x64_release
 #
+# 规则：按构建类型取 _debug/_release（`CMAKE_BUILD_TYPE` 含 debug → `_debug`，否则 `_release`）；
+# 非 MSVC ABI 族的发布物只有 release，`*_debug` 目录缺失时由消费方接入脚本退回同族 `_release`。
 # 只读 CMAKE_*，不发 message、不写调用方变量；未知编译器/系统直接 FATAL_ERROR。
 # 本仓顶层构建（CMakeLists.txt）与消费方接入脚本（cmake/config/ThirdPartyBuildConfig.cmake）
 # 共用这一个函数，预设命名规则变化只改这里。
@@ -35,20 +37,20 @@ function(third_party_build_preset_name out_var)
     if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
         if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             # clang-cl：MSVC 变量为真，但编译器是 Clang，必须先判掉。
-            set(_preset "win_clang_cl${_kind}")
+            set(_family "win_clang_cl")
         elseif (MSVC)
-            set(_preset "win_msvc_${_arch}${_kind}")
+            set(_family "win_msvc_${_arch}")
         elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             if (_clang_target MATCHES "mingw")
-                set(_preset "win_clang_mingw${_kind}")
+                set(_family "win_clang_mingw")
             elseif (_clang_target MATCHES "windows-msvc")
-                set(_preset "win_clang_msvc${_kind}")
+                set(_family "win_clang_msvc")
             else()
                 message(FATAL_ERROR
                     "ThirdPartyBuild: 无法推断预设名，未知的 Clang target（'${_clang_target}'）。")
             endif()
         elseif (MINGW)
-            set(_preset "win_mingw${_kind}")
+            set(_family "win_mingw")
         else()
             message(FATAL_ERROR
                 "ThirdPartyBuild: 无法推断预设名，Windows 上未知的编译器"
@@ -56,9 +58,9 @@ function(third_party_build_preset_name out_var)
         endif()
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            set(_preset "linux_gnu${_kind}")
+            set(_family "linux_gnu")
         elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            set(_preset "linux_clang${_kind}")
+            set(_family "linux_clang")
         else()
             message(FATAL_ERROR
                 "ThirdPartyBuild: 无法推断预设名，Linux 上未知的编译器"
@@ -66,9 +68,9 @@ function(third_party_build_preset_name out_var)
         endif()
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            set(_preset "darwin_gnu${_kind}")
+            set(_family "darwin_gnu")
         elseif (CMAKE_CXX_COMPILER_ID MATCHES "(Apple)?Clang")
-            set(_preset "darwin_clang${_kind}")
+            set(_family "darwin_clang")
         else()
             message(FATAL_ERROR
                 "ThirdPartyBuild: 无法推断预设名，macOS 上未知的编译器"
@@ -78,6 +80,11 @@ function(third_party_build_preset_name out_var)
         message(FATAL_ERROR
             "ThirdPartyBuild: 无法推断预设名，未知系统（'${CMAKE_SYSTEM_NAME}'）。")
     endif()
+
+    # MSVC ABI 族 Debug 用 /MDd、Release 用 /MD，不能混用；其余族（MinGW / Linux / macOS）Debug
+    # 只多 -g、ABI 相同。两类都按构建类型取名；其余族的发布物只有 release，缺失时的退回由消费方
+    # 接入脚本负责（只退一次，见 cmake/config/ThirdPartyBuildConfig.cmake）。
+    set(_preset "${_family}${_kind}")
 
     string(TOLOWER "${_preset}" _preset)
     set(${out_var} "${_preset}" PARENT_SCOPE)

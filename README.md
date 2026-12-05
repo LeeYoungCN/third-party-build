@@ -141,7 +141,8 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.3.0.zip.sha256   # 校验
 - **为什么只有 MSVC ABI 出 debug 包**：`win_msvc_*` / `win_clang_cl_*` / `win_clang_msvc_*` 在 Debug 下用
   `/MDd` + `_ITERATOR_DEBUG_LEVEL=2`、Release 用 `/MD`，混用必然 LNK2038，必须双份；MinGW / Linux / macOS
   的 Debug 只多 `-g`（libstdc++ 运行时相同），ABI 不分叉，所以只出 release。接入脚本按消费方编译器与
-  构建类型推断预设名，目录不存在直接报错，不做退让。
+  构建类型推断预设名；非 MSVC ABI 族推断出 `*_debug` 但目录不存在时，退回同族 `*_release`（只退一次，
+  本地自己构建过 `*_debug` 则优先用那个）。
 - **编译器准备**（仅 CI 步骤，跟 preset 无关）：
   - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
@@ -191,8 +192,8 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.3.0` �
 
 非 MSVC ABI 的 debug 预设（`win_mingw_debug`、`win_clang_mingw_debug`、`linux_gnu_debug`、
 `linux_clang_debug`、`darwin_clang_debug`）**不再生成、也不再分发**：这些平台 Debug/Release ABI 相同，
-消费方在这些平台上用 Debug 构建时接入脚本会推断出对应的 `*_debug` 目录，不存在就直接报错
-（先本地构建该预设，或用 Release 构建）。预设本身仍保留在 `CMakePresets.json` 里，需要时可在本地构建。
+接入脚本推断出 `*_debug` 但目录不存在时会退回同族 `*_release`（只退一次），所以消费方用 Debug 构建
+不受影响；本地自己构建过 `*_debug` 则优先用它。预设本身仍保留在 `CMakePresets.json` 里。
 
 ## 第三方库版本
 
@@ -274,6 +275,9 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 - **包目录由文件位置决定**：`<third_party>/cmake/ThirdPartyBuildConfig.cmake` → 用
   `<third_party>/<preset>/{cjson,googletest,sqlite3}`；目录不存在直接 `FATAL_ERROR`（提示先构建该预设）。
   只做这一层路由：不回退、不去相邻目录猜、不枚举包名（包里删掉某个包不影响定位）。
+- **兼容 1.3.0 的包布局**：如果脚本的上一级目录里直接就有 `cjson/`、`googletest/`、`sqlite3/`（任一），
+  说明那个目录本身就是包根（`<preset>/` 里放包内容的形态），此时不推断预设、直接用该目录，
+  `THIRD_PARTY_BUILD_PRESET` 为空字符串。老包不用重新解压也能继续用。
 - **预设名**：与 ThirdPartyBuild 自己构建时同名（MSVC x64 → `win_msvc_x64_*`、clang-cl → `win_clang_cl_*`、
   `win_clang_msvc_*`、MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`、macOS → `darwin_clang_*`…）；
   `CMAKE_BUILD_TYPE` 含 `debug` 取 `_debug`，其余（`Release` / `RelWithDebInfo` / 多配置生成器）一律 `_release`。
@@ -287,7 +291,7 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 - 只想 vendored 单个预设目录时：把这两个文件一起拷进它的 `cmake/`，或者干脆自己
   `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson" "<preset>/sqlite3")` 后 `find_package`。
 - 脚本输出变量：`ThirdPartyBuild_VERSION`（ThirdPartyBuild 自身版本，`THIRD_PARTY_BUILD_VERSION` 同值）、`THIRD_PARTY_BUILD_ROOT`
-  （包目录）、`THIRD_PARTY_BUILD_PRESET`（推断出的预设名）。
+  （包目录）、`THIRD_PARTY_BUILD_PRESET`（推断出的预设名；1.3.0 包根布局下为空字符串）。
   脚本把 `<root>/{cjson,googletest,sqlite3}` 无条件加进 `CMAKE_PREFIX_PATH`（不存在的条目 find_package 会跳过），
   所以包缺失的报错来自 `find_package` 自己（含它找过的路径）。
   版本号在生成时从 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 填入（占位符 `@THIRD_PARTY_BUILD_VERSION@`），

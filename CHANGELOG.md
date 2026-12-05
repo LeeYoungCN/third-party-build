@@ -23,7 +23,9 @@ Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此下�
 - `cmake/config/ThirdPartyBuildConfig.cmake`：MSVC 族名改为 `win_msvc_x64` / `win_msvc_x86`，
   MSVC ABI 判断改为 `^win_msvc_`（`release/cmake/` 下的副本由 `script/refresh_config_file.sh` 重新生成）。
 - `cmake/preset_info.cmake`：无 `CMAKE_PRESET` 时推断出的预设名同步为 `win_msvc_*`，保证与
-  `CMakePresets.json` 和 `release/<preset>` 目录名一致。
+  `CMakePresets.json` 和 `release/<preset>` 目录名一致；构建类型归一为 `_debug`/`_release`。
+  非 MSVC ABI 族（`win_mingw_*`、`win_clang_mingw`、`linux_*`、`darwin_*`）的发布物只有 release，
+  接入脚本在 `*_debug` 目录不存在时退回同族 `*_release`（只退一次，MSVC ABI 族不退）。
 - CI 矩阵（4 个 MSVC 项）、`script/cmake_tools.sh` 的默认预设/preset 数组/`case` 分支、
   `script/package.sh`、`script/update_release.sh` 的 preset 数组同步。
 - `README.md`、`docs/usage.md` 的示例、预设表、路由说明同步；包名示例改为实际的
@@ -37,6 +39,9 @@ Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此下�
     直接 `FATAL_ERROR`，没有回退、不去相邻目录猜；不再支持 `THIRD_PARTY_BUILD_ROOT` /
     `CMAKE_THIRD_PARTY_PATH` / `THIRD_PARTY_BUILD_PRESET` 覆盖，也没有候选枚举；判断只看一个预设目录
     在不在，不枚举包名（包里删掉某个包不影响）；
+  - **兼容 1.3.0 的包布局**：脚本上一级目录里直接就有任一包目录（`cjson/`、`googletest/`、`sqlite3/`）时，
+    认定该目录就是包根，不推断预设、直接使用（`THIRD_PARTY_BUILD_PRESET` 为空）——老压缩包解压到
+    `<preset>/` 的姿势仍然可用；
   - 预设名推断复用 `cmake/preset_info.cmake` 的同一份实现（`third_party_build_preset_name()` 函数，
     本仓构建与消费方共用），并统一 `Debug → _debug`、其余 → `_release`；
   - 三个包的 `<root>/{cjson,googletest,sqlite3}` 无条件加进 `CMAKE_PREFIX_PATH`，不逐个 `EXISTS`
