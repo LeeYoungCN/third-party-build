@@ -24,6 +24,8 @@
 **修复/规避**
 - 环境脚本用 POSIX 路径 + `:` 分隔即可，不需要 `cygpath -w` 拼接；代价是**只在 Git Bash/MSYS2 里成立**，
   cmd/PowerShell 里设同样值是错的（PowerShell 用 `script/load_msvc_env.ps1` 的 `vcvarsall.bat`）。
+- 脚本开头保留 `uname -s` 判断（`MINGW*|MSYS*|CYGWIN*` 之外直接 `return 0`），
+  否则在 Linux/macOS 上误 source 会把 `/D/...` 塞进 PATH/INCLUDE/LIB。
 
 **验证方式**
 - 临时 `.envprobe.sh`：`source script/load_msvc_env.sh` 后 `cl -nologo -EHsc -c probe.cpp`、
