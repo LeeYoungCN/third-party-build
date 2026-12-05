@@ -400,10 +400,13 @@ jobs:
       # 重发同一个 tag（挪 tag 后重推）时，旧 Release 的附件是旧代码构建的。
       # action-gh-release 只按文件名覆盖/追加，不会删除多余附件，所以先整个删掉再重建，
       # 让 “重新跑一遍 tag” 的结果只取决于本次构建（可重复、不会残留旧文件）。
+      # 这个 job 不 checkout，工作目录不是 git 仓库；gh 默认从 git remote 推断仓库，
+      # 不显式给 GH_REPO 时所有 gh 命令都会报 "fatal: not a git repository"。
       - name: Delete existing release for this tag
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -eo pipefail
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
@@ -458,6 +461,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -eo pipefail
           TAG="${GITHUB_REF_NAME}"
