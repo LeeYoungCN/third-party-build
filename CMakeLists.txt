@@ -8,9 +8,9 @@ cmake_minimum_required(VERSION 3.14)
 #   cmake/toolchains/                     各平台工具链文件
 #   cmake/external_project/               每个三方仓一个文件
 
-# 工程版本：发版时改这里。打 tag 时 CI 会校验 tag（v1.3.0）与它一致；
+# 工程版本：发版时改这里。打 tag 时 CI 会校验 tag（v1.4.0）与它一致；
 # script/package.sh 的默认包名版本也取自这里。
-set(THIRD_PARTY_BUILD_VERSION "1.3.0")
+set(THIRD_PARTY_BUILD_VERSION "1.4.0")
 
 project(ThirdPartyBuild VERSION ${THIRD_PARTY_BUILD_VERSION} LANGUAGES C CXX)
 

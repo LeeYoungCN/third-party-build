@@ -8,12 +8,11 @@ CI 会校验 tag 与版本号一致。
 > `third-party-build`。本文件历史条目中已删除的旧文件/旧 target/旧变量仍按当时的名字书写
 > （`third_lib.cmake`、`third_lib::cjson` 等）。
 
-## [未发布]（计划 1.4.0）
+## [1.4.0] - 2026-12-06
 
 **破坏性变更**：4 个 MSVC 预设统一加 `win_` 前缀（`msvc_*` → `win_msvc_*`），与 Origin 侧的预设名对齐。
-Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此下一版 Release 附件名、
-`release/<preset>` 目录名、路由脚本选中的包路径都随之变化。发版时同步把
-`CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 升到 `1.4.0` 并打 tag `v1.4.0`。
+Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此本版 Release 附件名、
+`release/<preset>` 目录名、路由脚本选中的包路径都随之变化。
 
 ### 变更
 
