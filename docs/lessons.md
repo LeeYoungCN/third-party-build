@@ -7,6 +7,35 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-12-05 MSYS/Git Bash 会自动把 INCLUDE/LIB 转成 Windows 路径，环境脚本不必再拼 cygpath
+
+**现象**
+- `script/load_msvc_env.sh` 从 Origin 拷入精简版后，`INCLUDE`/`LIB` 直接是 `:` 分隔的 MSYS 路径
+  （`/D/ProgramFiles/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/.../include:/C/Program Files ...`），
+  看起来 cl.exe 不可能认。
+
+**根因**
+- MSYS2/Git Bash 在 spawn 原生进程时，会按 `;` 分隔把“像路径列表”的环境变量（`PATH`、`INCLUDE`、
+  `LIB` 等）转成 Windows 形式（`D:\...;C:\...`），所以只要在 MSYS shell 里 `export`，cl.exe 就能用；
+  一旦 `export MSYS2_ENV_CONV_EXCL='*'` 关掉转换，同样的值立即 `C1083: 无法打开包括文件: “cstdio”`。
+- 反过来，`cl /nologo`、`/Fo...` 这类 `/` 开头的参数也会被当路径转换（报 `warning D9024: 无法识别的
+  源文件类型“D:/ProgramFiles/Git/nologo”`），脚本里调 cl 时选项用 `-` 前缀，或设 `MSYS2_ARG_CONV_EXCL`。
+
+**修复/规避**
+- 环境脚本用 POSIX 路径 + `:` 分隔即可，不需要 `cygpath -w` 拼接；代价是**只在 Git Bash/MSYS2 里成立**，
+  cmd/PowerShell 里设同样值是错的（PowerShell 用 `script/load_msvc_env.ps1` 的 `vcvarsall.bat`）。
+
+**验证方式**
+- 临时 `.envprobe.sh`：`source script/load_msvc_env.sh` 后 `cl -nologo -EHsc -c probe.cpp`、
+  `cl -nologo -EHsc probe.cpp -Feprobe_tmp.exe`、`./probe_tmp.exe` 三步 rc=0，输出 `probe-ok`
+  （`#include <cstdio>` + `<windows.h>`，同时覆盖 INCLUDE 与 LIB）。
+- 对照：同一脚本加 `export MSYS2_ENV_CONV_EXCL='*'` 后编译报 C1083。
+
+**适用范围**
+- 仅“在 Git Bash / MSYS2 里 source 的本地脚本”；不适用于 cmd/PowerShell 会话，也不影响 CI
+  （Linux/macOS runner 不跑这段，Windows CI 用 clang-cl 自己找 MSVC）。
+- 涉及的脚本：`script/load_msvc_env.sh`（:13-16 写死路径）、`script/load_mingw_env.sh`（只改 PATH）。
+
 ## 2026-11-29 跨平台 CI 三类坑：BSD sed 的 `\+`、MinGW 的 `lib` 前缀、`shell.c` 的 libm
 
 **现象**

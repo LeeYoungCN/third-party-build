@@ -57,7 +57,9 @@
 | `cmake/config/*.cmake` | 消费端接入脚本的源，只有 `ThirdPartyBuildConfig.cmake`（纯路由：挑预设 + 把 `googletest`/`cjson`/`sqlite3` 的包配置目录加进 `CMAKE_PREFIX_PATH`），由 `script/refresh_config_file.sh` 同步到 `release/cmake/` |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` + `.manifest.json`，打包时注入 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md` |
-| `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 自动探测 VS，导出 `cl.exe` 需要的 `PATH/INCLUDE/LIB/LIBPATH`（CI 用 clang-cl，不需要） |
+| `script/load_msvc_env.sh` | **仅本地（Git Bash/MSYS2）**：只导出 `cl.exe` + Ninja 需要的 `PATH/INCLUDE/LIB`，VS/MSVC/SDK 三处版本写在文件头（换机器改这三行；CI 用 clang-cl，不需要） |
+| `script/load_msvc_env.ps1` | **仅本地（PowerShell）**：`vswhere` 定位 VS 后执行 `vcvarsall.bat`，把完整 VS 环境导入当前会话；需要 MSBuild / vcpkg / C++/WinRT 时用它替代上面的 `.sh`（点源执行：`. .\script\load_msvc_env.ps1 [-Architecture x86]`） |
+| `script/load_mingw_env.sh` | **仅本地**：把 `msys2/mingw64/bin` 放到 PATH 最前面，给 `win_mingw_*` / `win_clang_mingw_*` 的测试进程提供 `libstdc++-6.dll` 等运行时（缺目录会以 127 / `0xC0000135` 退出） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；只有网络类错误自动重试，`non-fast-forward`、冲突、tag 已存在等需要人处理的错误立即退出 |
 | `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包；推 tag 时发 Release（包 + `.sha256` + manifest + `SHA256SUMS.txt`），**不回写仓库** |
 | `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到本地的 `release/cmake/`（并删除过期片段） |

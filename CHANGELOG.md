@@ -28,6 +28,9 @@ Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此下�
   `script/package.sh`、`script/update_release.sh` 的 preset 数组同步。
 - `README.md`、`docs/usage.md` 的示例、预设表、路由说明同步；包名示例改为实际的
   `third_party_build-<preset>-<tag>.zip` 格式。
+- 脚本：`script/load_msvc_env.sh` 精简为只导出 `PATH/INCLUDE/LIB`（写死本机 VS/MSVC/SDK 版本，
+  不再跑 `vswhere`）；新增 `script/load_msvc_env.ps1`（`vswhere` + `vcvarsall.bat`，仅本地 PowerShell）
+  与 `script/load_mingw_env.sh`（把 `msys2/mingw64/bin` 加到 PATH）。
 
 ### 升级注意
 

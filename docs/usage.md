@@ -533,8 +533,10 @@ D:/ProgramFiles/Git/bin/bash.exe script/cmake_tools.sh --preset win_mingw_debug 
 **2）`cl.exe is not a full path and was not found in the PATH`**
 Ninja 生成器不会加载 vcvars（只影响 `win_msvc_*` 预设；CI 用 clang-cl，它会自己定位 MSVC，不存在这个问题）。
 先 `export ARCHITECTURE=x64`（或 `x86`）再 `source ./script/load_msvc_env.sh`。
-`load_msvc_env.sh` 用 `vswhere` 自动探测 VS，可用环境变量覆盖：
-`VS_PATH`、`MSVC_VERSION`、`WIN_KITS_10`、`WINSDK_VERSION`。
+该脚本只导出 `PATH/INCLUDE/LIB`，`VS_PATH`、`MSVC_VERSION`、`WIN_KITS_10`、`WINSDK_VERSION`
+是文件头写死的本机值（VS 18 Community / 14.52.37025 / 10.0.26100.0），换机器改这四行。
+需要 vcvars 的完整环境（MSBuild、vcpkg、C++/WinRT）时，改在 PowerShell 里点源
+`script/load_msvc_env.ps1`（它用 `vswhere` 探测 + `vcvarsall.bat`）。
 
 **3）`$'\r': command not found` / `syntax error near unexpected token`**
 脚本被 CRLF 化了。仓库已加 `.gitattributes`（`* text=auto eol=lf`）；本地若仍触发，
@@ -611,7 +613,9 @@ Ninja 生成器不会加载 vcvars（只影响 `win_msvc_*` 预设；CI 用 clan
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 打 `out/pkg/*.zip` / `*.tar.gz` + `.sha256` + `.manifest.json`（打包时注入 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md`） |
 | `script/refresh_config_file.sh` | 在 `release/cmake/` 维护唯一一份接入脚本，并清理旧的每预设副本 |
-| `script/load_msvc_env.sh` | **仅本地**：用 `vswhere` 探测 VS，导出 `cl.exe` 需要的环境变量（CI 用 clang-cl，不需要） |
+| `script/load_msvc_env.sh` | **仅本地（Git Bash/MSYS2）**：只导出 `cl.exe` + Ninja 需要的 `PATH/INCLUDE/LIB`；VS/MSVC/SDK 版本写在文件头（CI 用 clang-cl，不需要） |
+| `script/load_msvc_env.ps1` | **仅本地（PowerShell）**：`vswhere` + `vcvarsall.bat` 导入完整 VS 环境（点源执行，可选 `-Architecture x86`） |
+| `script/load_mingw_env.sh` | **仅本地**：把 `msys2/mingw64/bin` 加到 PATH 最前，供 `win_mingw_*` / `win_clang_mingw_*` 的测试进程加载 DLL |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；仅网络类错误自动重试 |
 | `release/<preset>/` | **产物层**（**不进 git**）：交付产物 `cjson/`、`googletest/`、`sqlite3/`；origin junction、打包、CI 都指这里 |
 | `out/build/<preset>/` | **缓存层**（**不进 git**）：本工程自己的构建目录 |
