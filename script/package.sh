@@ -2,8 +2,8 @@
 # 打包 release/<preset> 为可分发的压缩包（zip / tar.gz）+ SHA256 校验文件 + manifest，
 # 供 GitHub Release 附件、CI artifact 或手工分发使用。
 #
-# 归档内容 = release/<preset>/ 下的全部文件，放在压缩包里的 <preset>/ 目录下
-#              + release/cmake/（接入脚本 + 预设推断实现，仓库里只有一份）
+# 归档内容 = release/<preset>/ 下的全部文件（含内层 cmake/ThirdPartyBuildConfig.cmake），放在压缩包里的 <preset>/ 目录下
+#              + 外层接入脚本（ThirdPartyBuildConfig.cmake + preset_info.cmake，从源码树注入）
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到消费方的 third_party/ 即可使用（包内布局与接入脚本要求的一致：
 # third_party/<preset>/ + third_party/cmake/），例如：
@@ -295,14 +295,14 @@ function package_preset_dir() {
         exit 1
     fi
 
-    # 接入目录：路由脚本 + 预设推断实现（cmake/preset_info.cmake）一起注入到压缩包顶层 cmake/，
+    # 接入目录：外层路由 + 预设推断（cmake/preset_info.cmake）注入到压缩包顶层 cmake/，
     # 解压到 third_party/ 后 `include("third_party/cmake/ThirdPartyBuildConfig.cmake")` 即可用。
-    local access_script="${INSTALL_ROOT_DIR}/cmake/ThirdPartyBuildConfig.cmake"
-    local preset_info_script="${INSTALL_ROOT_DIR}/cmake/preset_info.cmake"
-    if [ ! -f "${access_script}" ]; then
-        # CI 上不跑 refresh_config_file.sh，直接取源文件
-        access_script="${ROOT_DIR}/cmake/config/ThirdPartyBuildConfig.cmake"
-        preset_info_script="${ROOT_DIR}/cmake/preset_info.cmake"
+    # 这两份与预设无关，直接取源码树（install 写进 release/cmake/ 的是同一份内容）。
+    local access_script="${ROOT_DIR}/cmake/config/ThirdPartyBuildConfig.cmake"
+    local preset_info_script="${ROOT_DIR}/cmake/preset_info.cmake"
+    # 内层脚本由 install 写进 release/<preset>/cmake/，随包目录一起进压缩包；缺了说明没 install。
+    if [ ! -f "${preset_dir}/cmake/ThirdPartyBuildConfig.cmake" ]; then
+        print_log "[${preset_dir}/cmake/ThirdPartyBuildConfig.cmake] not exist; run 'cmake --install' first. Package without preset access script." warning
     fi
     if [ -f "${access_script}" ] && [ -f "${preset_info_script}" ]; then
         # 注入时把版本占位符替换成 CMakeLists.txt 里的实际值（唯一源），保证包里带正确版本

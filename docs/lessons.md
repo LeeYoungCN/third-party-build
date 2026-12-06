@@ -7,7 +7,33 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
-## 2026-12-06 发布 job 里 gh 命令必须给 `GH_REPO`：job 不 checkout 时没有 git remote 可推断
+## 2026-12-06 交付根改 release 维度：`CMAKE_INSTALL_PREFIX` 与 `EXTERNAL_INSTALL_DIR` 必须一起改
+
+**现象**
+- 需要“一次 `cmake --install` 就把 `release/` 写全”（`release/<preset>/` 包 + `release/cmake/` 接入脚本），
+  但旧的 `CMAKE_INSTALL_PREFIX` 是 preset 维度（`release/<preset>`），接入脚本在 `release/cmake/` 不在 prefix 里，
+  只能靠 `script/refresh_config_file.sh` 事后镜像，且该脚本是“每预设一份 cmake/”时代的遗留。
+
+**根因**
+- `CMAKE_INSTALL_PREFIX` 同时被当作“三方仓安装根”使用（`EXTERNAL_INSTALL_DIR = CMAKE_INSTALL_PREFIX`），
+  两个语义被绑死，改 prefix 维度会连带把三方仓铺到共享根（`release/cjson`）。
+
+**修复/规避**
+- `CMAKE_INSTALL_PREFIX` 默认 `release/`（交付根），`EXTERNAL_INSTALL_DIR = ${CMAKE_INSTALL_PREFIX}/${CMAKE_PRESET}`。
+- 每个仓库仍装到 `release/<preset>/<repo>`；顶层 `install()` 写两份接入脚本：
+  内层 `DESTINATION ${CMAKE_PRESET}/cmake`（先 `configure_file` 替换版本占位符），外层 `DESTINATION cmake`。
+- 旧构建树迁移：`_third_party_build_default_prefixes` 里同时列新旧默认值，靠 `FORCE` 覆盖 CMakeCache 里的旧 prefix。
+- `CMakePresets.json` 的 `installDir` 同步改成 `${sourceDir}/release`，否则 preset 路径与脚本参数打架。
+
+**验证方式**
+- `./script/cmake_tools.sh --preset <p> --install` 后 `release/cmake/{ThirdPartyBuildConfig,preset_info}.cmake`
+  与 `release/<p>/cmake/ThirdPartyBuildConfig.cmake` 同时存在，且内层版本已替换为该版本号。
+
+**适用范围**
+- 适用于“一个 prefix 下按预设分子目录 + 共享接入脚本”的交付布局；单预设、prefix 即交付目录的项目不适用。
+- 关联：`CMakeLists.txt`、`CMakePresets.json`、`script/cmake_tools.sh`、`script/package.sh`，
+  删除 `script/refresh_config_file.sh`。
+
 
 **现象**
 - 发 v1.4.0 时 CI 的 `Publish release` 失败，日志是
@@ -59,13 +85,11 @@
 **修复/规避**
 - 包目录只由脚本位置决定，**只做一层路由**：`<third_party>/cmake/` → `<third_party>/<preset>`；
   该目录不存在直接 `FATAL_ERROR`（提示先构建该预设），不再回退到包根、不去相邻目录猜。
-  判断**只看一个预设目录在不在**，不枚举包名 —— 包里删过包也照样能用（唯一例外是识别 1.3.0 的包根
-  布局，见下一条）。删掉 `THIRD_PARTY_BUILD_ROOT` / `CMAKE_THIRD_PARTY_PATH` /
-  `THIRD_PARTY_BUILD_PRESET` 三个入口和整条候选链。
-- 1.3.0 的包布局要单独兼容：老压缩包把包内容放在 `<preset>/` 下、脚本在 `<preset>/cmake/`，此时脚本的
-  上一级目录就是包根。判据用“上一级目录里存在任一包目录”（`EXISTS .../cjson OR .../googletest OR
-  .../sqlite3`），任一即可、不要求三个齐全，命中就直接用该目录并把 `THIRD_PARTY_BUILD_PRESET` 置空；
-  没命中才走推断分支。这样老包不用重新解压，多预设父目录的行为也不变。
+  判断**只看一个预设目录在不在**，不枚举包名 —— 包里删过包也照样能用。删掉 `THIRD_PARTY_BUILD_ROOT` /
+  `CMAKE_THIRD_PARTY_PATH` / `THIRD_PARTY_BUILD_PRESET` 三个入口和整条候选链。
+- 1.3.0 包布局的兼容分支**先加后删**（2026-12-06）：曾用“上一级目录里存在任一包目录”判定包根、
+  命中就用该目录并清空预设名；后来确定接入脚本分两层、包内一律带内层脚本，这条兼容等于给
+  “缺内层脚本的包”开后门，已整体移除，现在缺内层脚本直接 `FATAL_ERROR`。
 - 预设名不再有第二份实现：`cmake/preset_info.cmake` 顶部改成 `third_party_build_preset_name(<out>)` 函数，
   文件尾部仍给本仓顶层构建用（推断 `CMAKE_PRESET` + `ARCHITECTURE`）。接入脚本把
   `include(preset_info.cmake)` 放进一个函数里，副作用（`CMAKE_PRESET`/`ARCHITECTURE`）被函数作用域关住，
@@ -90,8 +114,7 @@
 - `cmake -S/-B` 冒烟（MSVC 环境 + `fake/win_msvc_x64_{debug,release}`）：Debug→`win_msvc_x64_debug`、
   Release→`win_msvc_x64_release`、`RelWithDebInfo`→`win_msvc_x64_release`（归一化生效）；
   目录不存在 → `FATAL_ERROR`，且只打印选中的包目录一行。
-- 1.3.0 布局冒烟：把接入脚本放到 `fake/<preset>/cmake/`、包内容放在 `fake/<preset>/` 下，
-  输出应直接是 `fake/<preset>`，且 `THIRD_PARTY_BUILD_PRESET` 为空。
+- 包目录缺内层脚本时 → `FATAL_ERROR`（1.4.0 起的包都由 install 写出内层，不再兼容“没有内层脚本的包根”）。
 - 包是否存在的校验也删了：`<root>/{cjson,googletest,sqlite3}` 无条件进 `CMAKE_PREFIX_PATH`，
   不存在的条目 `find_package` 会跳过，包缺失时由它自己报出找过的路径（原先那个
   “下没有 cjson/googletest/sqlite3” 的 `FATAL_ERROR` 和 `THIRD_PARTY_BUILD_AVAILABLE_PACKAGES`

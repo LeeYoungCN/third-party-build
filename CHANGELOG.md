@@ -8,7 +8,25 @@ CI 会校验 tag 与版本号一致。
 > `third-party-build`。本文件历史条目中已删除的旧文件/旧 target/旧变量仍按当时的名字书写
 > （`third_lib.cmake`、`third_lib::cjson` 等）。
 
-## [1.4.0] - 2026-12-06
+## [未发布]
+
+### 变更
+
+- 交付根从 `release/<preset>` 改为 `release/`：`CMAKE_INSTALL_PREFIX` 默认值是 `release`，
+  每个三方仓仍装到 `release/<preset>/<repo>`（`EXTERNAL_INSTALL_DIR = <prefix>/<preset>`），
+  `CMakePresets.json` 的 `installDir` 同步；旧构建树里的旧默认值会被自动覆盖。
+- 接入脚本拆成两层：外层 `cmake/config/ThirdPartyBuildConfig.cmake` 只负责路由（推断预设 → 定位
+  `release/<preset>/` → include 内层），内层模板 `cmake/config/preset/ThirdPartyBuildConfig.cmake`
+  负责版本号、`CMAKE_PREFIX_PATH` 与运行时部署函数。`cmake --install` 一次写出
+  `release/cmake/`（外层 + `preset_info.cmake`）与 `release/<preset>/cmake/`（内层，版本已替换）。
+- 外层不再兼容 1.3.0 的“包根”布局（那时没有内层脚本）：现在包目录里缺
+  `cmake/ThirdPartyBuildConfig.cmake` 直接报错，提示用 install 生成的或 Release 下载的 `<preset>/` 目录。
+- 删除 `script/refresh_config_file.sh`（旧“每预设一份 cmake/”时代的遗留）：接入脚本改由
+  `cmake --install` 产出，`script/package.sh` 打外层两份时直接取源码树。
+- `script/cmake_tools.sh` 的 `--install` 传 `-DCMAKE_INSTALL_PREFIX=release`；`--clean=install/all`
+  仍只删 `release/<preset>`，`release/cmake/` 是共享的、不单独删。
+- `README.md`、`docs/usage.md` 的目录结构、安装前缀、接入说明同步。
+
 
 **破坏性变更**：4 个 MSVC 预设统一加 `win_` 前缀（`msvc_*` → `win_msvc_*`），与 Origin 侧的预设名对齐。
 Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此本版 Release 附件名、

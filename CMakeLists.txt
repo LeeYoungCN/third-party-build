@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 
 # 三方库构建工程：用 ExternalProject 下载/构建 cjson、googletest、sqlite3，
-# 安装到 release/<preset>，供任意 CMake 工程以预编译方式消费。
+# 安装到 release/，供任意 CMake 工程以预编译方式消费。
+# release/ 是交付根：release/<preset>/ 是单个预设的包，release/cmake/ 是消费方接入脚本。
 # 目录约定：
 #   cmake/preset_info.cmake               推断/规范化 CMAKE_PRESET
 #   cmake/configure/configure_summary.cmake  生成 <build>/third_party_build.conf 并打印摘要
@@ -75,20 +76,26 @@ set(EXTERNAL_CODE_DIR          ${PROJECT_SOURCE_DIR}/code)
 set(EXTERNAL_ROOT_DIR          ${EXTERNAL_CACHE_DIR}/external/${CMAKE_PRESET})
 
 if (THIRD_PARTY_BUILD_TOP_LEVEL)
-    # 交付路径固定为 release/<preset>（CMakePresets.json 的 installDir 也指向这里）：
-    # 这个目录就是分发单元，可以整目录拷给消费方或直接打成压缩包。
+    # 交付根是 release/：install 一次就写出"解压后的 third_party/"——
+    #   release/<preset>/  单个预设的包（含 cmake/ThirdPartyBuildConfig.cmake 内层脚本）
+    #   release/cmake/     消费方接入脚本（外层 ThirdPartyBuildConfig.cmake + preset_info.cmake）
+    # CMakePresets.json 的 installDir 也指向这里。
     set(_third_party_build_default_prefixes
         "C:/Program Files (x86)/${PROJECT_NAME}"
         "C:/Program Files/${PROJECT_NAME}"
-        "/usr/local")
+        "/usr/local"
+        # 1.4.1 及之前的默认值（prefix 曾是 preset 维度），列进来好让旧构建树自动迁移。
+        "${PROJECT_SOURCE_DIR}/release/${CMAKE_PRESET}")
     if (NOT CMAKE_INSTALL_PREFIX OR CMAKE_INSTALL_PREFIX IN_LIST _third_party_build_default_prefixes)
-        set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/release/${CMAKE_PRESET}"
-            CACHE PATH "Default CMAKE_INSTALL_PREFIX release/${CMAKE_PRESET}" FORCE)
+        set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/release"
+            CACHE PATH "Default CMAKE_INSTALL_PREFIX release" FORCE)
     endif()
+    # 每个三方仓的安装根：<prefix>/<preset>/<repo>，即 release/<preset>/<repo>（交付物，入库）。
+    set(EXTERNAL_INSTALL_DIR "${CMAKE_INSTALL_PREFIX}/${CMAKE_PRESET}")
+else()
+    # 被嵌入时沿用父工程的安装前缀，保持原有语义。
+    set(EXTERNAL_INSTALL_DIR ${CMAKE_INSTALL_PREFIX})
 endif()
-
-# 每个三方仓的安装根：<CMAKE_INSTALL_PREFIX>/<repo>，即 release/<preset>/<repo>（交付物，入库）。
-set(EXTERNAL_INSTALL_DIR        ${CMAKE_INSTALL_PREFIX})
 
 if (THIRD_PARTY_BUILD_TOP_LEVEL)
     # 生成 <build>/third_party_build.conf 并打印 configure 摘要（版本、路径、编译器、flags）。
@@ -100,4 +107,22 @@ endif()
 foreach(third_party_build_repo IN LISTS THIRD_PARTY_BUILD_EXTERNAL_PROJECTS)
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/external_project/${third_party_build_repo}.cmake)
 endforeach()
+
+# 消费方接入脚本：与库一起由 `cmake --install` 写出（前缀是 release/）。
+#   内层 ${CMAKE_PRESET}/cmake/ThirdPartyBuildConfig.cmake  随单个预设的包交付
+#   外层 cmake/{ThirdPartyBuildConfig.cmake,preset_info.cmake}  每个消费方目录一份
+# 内层带 @THIRD_PARTY_BUILD_VERSION@ 占位符，安装前先用 configure_file 替换。
+if (THIRD_PARTY_BUILD_TOP_LEVEL)
+    set(_third_party_build_access_stage "${CMAKE_BINARY_DIR}/access/preset")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/config/preset/ThirdPartyBuildConfig.cmake"
+        "${_third_party_build_access_stage}/ThirdPartyBuildConfig.cmake"
+        @ONLY)
+    install(FILES "${_third_party_build_access_stage}/ThirdPartyBuildConfig.cmake"
+        DESTINATION "${CMAKE_PRESET}/cmake")
+    install(FILES
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/config/ThirdPartyBuildConfig.cmake"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/preset_info.cmake"
+        DESTINATION "cmake")
+endif()
 

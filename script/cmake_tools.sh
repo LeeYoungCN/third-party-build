@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 三方库构建脚本：按 preset 配置 → 构建（ExternalProject 下载/编译）→ 安装到 release/<preset>。
+# 三方库构建脚本：按 preset 配置 → 构建（ExternalProject 下载/编译）→ 安装到 release/（交付根）。
 # 约定：预设名与 CMakePresets.json 一致；工具链/编译参数不在脚本里重复维护，
 # 而是由 configure 生成的 <build>/third_party_build.conf 回填。
 SCRIPT_DIR="$(
@@ -279,7 +279,8 @@ function init_cmake_configure_param() {
         ;;
     esac
 
-    cmake_install_prefix="${INSTALL_ROOT_DIR}/${cmake_preset}"
+    # 交付根是 release/：install 写出 release/<preset>/（包）与 release/cmake/（接入脚本）。
+    cmake_install_prefix="${INSTALL_ROOT_DIR}"
 
     if [ -n "${env_param_file}" ]; then
         # shellcheck disable=SC1090

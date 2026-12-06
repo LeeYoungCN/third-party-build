@@ -5,8 +5,8 @@
             "name": "project_base",
             "hidden": true,
             "binaryDir": "${sourceDir}/out/build/${presetName}",
-            "installDir": "${sourceDir}/release/${presetName}",
-            "description": "Project base config. installDir 即交付目录 release/<preset>。",
+            "installDir": "${sourceDir}/release",
+            "description": "Project base config. installDir 即交付根 release/（内含 <preset>/ 与 cmake/）。",
             "cacheVariables": {
                 "CMAKE_PRESET": "${presetName}"
             }

@@ -37,7 +37,7 @@
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=install
 ```
 
-产物：`release/<preset>/{cjson,googletest,sqlite3}/{include,lib,bin}`（sqlite3 同时出静态库、动态库和 `sqlite3` 命令行，见下）；消费端接入脚本只有一份 `release/cmake/ThirdPartyBuildConfig.cmake`。
+产物：`release/` 是交付根，`cmake --install` 一次写全——`release/<preset>/{cjson,googletest,sqlite3}/{include,lib,bin}`（sqlite3 同时出静态库、动态库和 `sqlite3` 命令行，见下）加上 `release/<preset>/cmake/` 的内层接入脚本、`release/cmake/` 的外层接入脚本。
 `./script/cmake_tools.sh --list` 可以回看某次配置生成的全部参数。
 
 本工程自身没有编译目标，所有编译都发生在 `ExternalProject` 子构建里，
@@ -54,7 +54,8 @@
 | `cmake/configure/build_config.conf.in` | 上面生成文件的模板；被 `script/cmake_tools.sh` source 回填参数 |
 | `cmake/toolchains/*.cmake` | 8 个平台工具链（`<os>_<compiler>.cmake`） |
 | `cmake/external_project/*.cmake` | 每个三方仓一个文件：源码目录判断、URL/tag、`CMAKE_ARGS`；cJSON 还多一步 install 后的 `cjson_relocatable.cmake` 改写（上游导出写死构建机路径）；sqlite3 上游没有 CMake 工程，用官方 amalgamation + 仓库内的驱动 `cmake/external_project/sqlite3/CMakeLists.txt`（静态库 + 动态库 + `sqlite3` 命令行） |
-| `cmake/config/*.cmake` | 消费端接入脚本的源，只有 `ThirdPartyBuildConfig.cmake`（纯路由：挑预设 + 把 `googletest`/`cjson`/`sqlite3` 的包配置目录加进 `CMAKE_PREFIX_PATH`），由 `script/refresh_config_file.sh` 同步到 `release/cmake/` |
+| `cmake/config/ThirdPartyBuildConfig.cmake` | 接入脚本的外层：只做路由（挑预设 → 定位 `release/<preset>/` → include 内层），与预设无关；`install` 写进 `release/cmake/` |
+| `cmake/config/preset/ThirdPartyBuildConfig.cmake` | 接入脚本的内层模板：版本号、`CMAKE_PREFIX_PATH`、运行时部署函数；`install` 时按版本替换占位符，写进 `release/<preset>/cmake/` |
 | `script/cmake_tools.sh` | 配置/构建/安装/清理入口 |
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` + `.manifest.json`，打包时注入 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md` |
 | `script/load_msvc_env.sh` | **仅本地（Git Bash/MSYS2）**：只导出 `cl.exe` + Ninja 需要的 `PATH/INCLUDE/LIB`，VS/MSVC/SDK 三处版本写在文件头（换机器改这三行；CI 用 clang-cl，不需要） |
@@ -62,8 +63,8 @@
 | `script/load_mingw_env.sh` | **仅本地**：把 `msys2/mingw64/bin` 放到 PATH 最前面，给 `win_mingw_*` / `win_clang_mingw_*` 的测试进程提供 `libstdc++-6.dll` 等运行时（缺目录会以 127 / `0xC0000135` 退出） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；只有网络类错误自动重试，`non-fast-forward`、冲突、tag 已存在等需要人处理的错误立即退出 |
 | `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包；推 tag 时发 Release（包 + `.sha256` + manifest + `SHA256SUMS.txt`），**不回写仓库** |
-| `script/refresh_config_file.sh` | 把 `cmake/config/*.cmake` 镜像到本地的 `release/cmake/`（并删除过期片段） |
-| `release/<preset>/` | **产物层**（**不进 git**）：交付产物 `cjson/`、`googletest/`、`sqlite3/`，可整目录拷给消费方或打包；origin 的 junction 与 CI 都指这里 |
+| `release/<preset>/` | **产物层**（**不进 git**）：交付产物 `cjson/`、`googletest/`、`sqlite3/` + 内层接入脚本 `cmake/`，可整目录拷给消费方或打包；origin 的 junction 与 CI 都指这里 |
+| `release/cmake/` | **产物层**（**不进 git**）：外层接入脚本 `ThirdPartyBuildConfig.cmake` + `preset_info.cmake`，消费方整目录拷成 `third_party/cmake/`；由 `cmake --install` 写出 |
 | `out/build/<preset>/` | **缓存层**（**不进 git**）：本工程自己的构建目录（CMakeCache/生成器文件/`third_party_build.conf`） |
 | `out/external/<preset>/<repo>/{build,prefix}/` | **缓存层**（**不进 git**）：三方仓的中间状态（BINARY_DIR、ExternalProject PREFIX）；步骤标记在 `build/.stamp/`，删 `build/` 即删进度，`build/` 与 `prefix/` 一起删即可 |
 | `out/pkg/` | **缓存层**（**不进 git**）：`script/package.sh` 的打包输出 |
@@ -89,7 +90,7 @@
   - `release/` **产物层**：可重建，但别顺手删——`release/<preset>/<repo>` 是交付物，对外是路径契约：
     origin 的 `third_party` junction 指向它、`script/package.sh` 从这里打包、CI 从这里取产物，
     `release/cmake/` 还是消费方接入脚本的唯一一份。只有 `--clean=install` / `--clean=all`
-    会删它（带 warning）。
+    会删 `release/<preset>`（带 warning），`release/cmake/` 是共享的、跟着预设一起写、不单独删。
   - `code/<repo>/` **源码输入层**：可能是你手改过的工作副本，删了要重新 clone/解压（网络差时很痛），
     不属于缓存；因此故意留在仓库根、不放进 `out/`。
 - **ABI 只在 MSVC 族分叉**：`win_msvc_*`、`win_clang_cl_*`、`win_clang_msvc_*` 的 Debug(`/MDd`)
@@ -132,8 +133,8 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256   # 校验
 结构：矩阵 + 装编译器 + `cmake --preset` 构建 + 打包。
 
 - **入口**：只用 `CMakePresets.json` —— `cmake --preset <p>` + `cmake --build --preset <p>_build`
-  （`<p>_build` 只构建 `all`；安装由各三方仓自己的 ExternalProject 步骤装到 `release/<p>`，
-  顶层没有 install 规则，所以 Makefile 生成器上没有 `install` 目标），不调用 `script/cmake_tools.sh`。
+  （`<p>_build` 只构建 `all`；三方仓在自己的 ExternalProject 步骤装到 `release/<p>`，
+  接入脚本由 `cmake --install` 写出，所以 Makefile 生成器上没有 `install` 目标），不调用 `script/cmake_tools.sh`。
 - **触发**：推 `v*` tag 时构建全部预设并发布 Release；push/PR 到 `master` 和手动 `workflow_dispatch` 只上传 artifacts。
 - **CI 预设**（10 个）：`win_clang_cl_debug`、`win_clang_cl_release`、`win_mingw_release`、
   `win_msvc_x64_debug`、`win_msvc_x64_release`、`win_msvc_x86_debug`、`win_msvc_x86_release`、
@@ -243,10 +244,13 @@ CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.4.0` �
 
 ## 消费方一键接入 `cmake/ThirdPartyBuildConfig.cmake`
 
-`ThirdPartyBuildConfig.cmake` **只做路由，不读任何输入**：它按消费方自己的编译器与构建类型推断预设名
-（与 `cmake/preset_info.cmake` 是同一份实现），把 `<preset>/googletest`、`<preset>/cjson`、
-`<preset>/sqlite3` 加进 `CMAKE_PREFIX_PATH`。包目录位置完全由**脚本自己所在的位置**决定，
-消费方不需要设根目录变量，也不需要 `CMAKE_PRESET`（不是每个项目都有这个变量）。
+`ThirdPartyBuildConfig.cmake` 分两层，都**不读任何输入**：
+
+- **外层**（`<third_party>/cmake/ThirdPartyBuildConfig.cmake`）只做路由：按消费方自己的编译器与构建类型推断预设名
+  （与 `cmake/preset_info.cmake` 是同一份实现），定位 `<third_party>/<preset>/`，然后 include 该预设目录下的内层脚本。
+  包目录位置完全由**脚本自己所在的位置**决定，消费方不需要设根目录变量，也不需要 `CMAKE_PRESET`。
+- **内层**（`<third_party>/<preset>/cmake/ThirdPartyBuildConfig.cmake`）只处理这个预设的包：版本号、把
+  `googletest`/`cjson`/`sqlite3` 加进 `CMAKE_PREFIX_PATH`、注册运行时部署函数。它不依赖外层，单独取走也能用。
 
 ```cmake
 # 把本仓 release/cmake/ 整个目录拷成 <consumer>/third_party/cmake/，然后：
@@ -272,26 +276,23 @@ target_link_libraries(${PROJECT_NAME}_test PRIVATE GTest::gtest GTest::gtest_mai
 
 行为细节：
 
-- **包目录由文件位置决定**：`<third_party>/cmake/ThirdPartyBuildConfig.cmake` → 用
-  `<third_party>/<preset>/{cjson,googletest,sqlite3}`；目录不存在直接 `FATAL_ERROR`（提示先构建该预设）。
-  只做这一层路由：不回退、不去相邻目录猜、不枚举包名（包里删掉某个包不影响定位）。
-- **兼容 1.3.0 的包布局**：如果脚本的上一级目录里直接就有 `cjson/`、`googletest/`、`sqlite3/`（任一），
-  说明那个目录本身就是包根（`<preset>/` 里放包内容的形态），此时不推断预设、直接用该目录，
-  `THIRD_PARTY_BUILD_PRESET` 为空字符串。老包不用重新解压也能继续用。
+- **外层只做一层路由**：`<third_party>/cmake/ThirdPartyBuildConfig.cmake` → `<third_party>/<preset>/`；
+  目录不存在直接 `FATAL_ERROR`（提示先构建该预设）。不回退、不去相邻目录猜、不枚举包名（包里删掉某个包不影响定位）。
+  预置目录里没有内层脚本时同样 `FATAL_ERROR`（1.4.0 起的包都带）。
 - **预设名**：与 ThirdPartyBuild 自己构建时同名（MSVC x64 → `win_msvc_x64_*`、clang-cl → `win_clang_cl_*`、
   `win_clang_msvc_*`、MinGW → `win_mingw_*`、Linux GCC → `linux_gnu_*`、macOS → `darwin_clang_*`…）；
   `CMAKE_BUILD_TYPE` 含 `debug` 取 `_debug`，其余（`Release` / `RelWithDebInfo` / 多配置生成器）一律 `_release`。
 - 选中后只打印一行包目录：`ThirdPartyBuild: E:/code/third-party-build/release/win_msvc_x64_release`。
   **脚本不读消费方的 `CMAKE_PRESET`**：它未必等于 ThirdPartyBuild 的预设名，也可能与实际构建类型矛盾
   （例如 `-DCMAKE_PRESET=xxx_release` 配 Debug），拿它选包会绕过 MSVC ABI 护栏。
-- 接入目录只有两份文件：`ThirdPartyBuildConfig.cmake`（路由）+ `preset_info.cmake`（预设名推断的唯一实现，
-  本仓顶层构建也 include 它）。`release/cmake/` 由 `script/refresh_config_file.sh` 生成；GitHub Release
-  压缩包顶层的 `cmake/` 由 `script/package.sh` 打包时注入——压缩包解压到 `third_party/` 后直接
+- 接入目录分成两处、`cmake --install` 一次写出：外层 `release/cmake/`（`ThirdPartyBuildConfig.cmake` 路由 +
+  `preset_info.cmake` 预设名推断的唯一实现，本仓顶层构建也 include 它）、内层 `release/<preset>/cmake/`（随包交付）。
+  GitHub Release 压缩包顶层的 `cmake/` 由 `script/package.sh` 打包时注入——压缩包解压到 `third_party/` 后直接
   `include("third_party/cmake/ThirdPartyBuildConfig.cmake")` 即可。
-- 只想 vendored 单个预设目录时：把这两个文件一起拷进它的 `cmake/`，或者干脆自己
-  `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson" "<preset>/sqlite3")` 后 `find_package`。
+- 只想 vendored 单个预设目录时：把 `<preset>/cmake/ThirdPartyBuildConfig.cmake` 放到它自己的 `cmake/` 下直接 include，
+  或者干脆自己 `list(APPEND CMAKE_PREFIX_PATH "<preset>/googletest" "<preset>/cjson" "<preset>/sqlite3")` 后 `find_package`。
 - 脚本输出变量：`ThirdPartyBuild_VERSION`（ThirdPartyBuild 自身版本，`THIRD_PARTY_BUILD_VERSION` 同值）、`THIRD_PARTY_BUILD_ROOT`
-  （包目录）、`THIRD_PARTY_BUILD_PRESET`（推断出的预设名；1.3.0 包根布局下为空字符串）。
+  （包目录）、`THIRD_PARTY_BUILD_PRESET`（推断出的预设名）。
   脚本把 `<root>/{cjson,googletest,sqlite3}` 无条件加进 `CMAKE_PREFIX_PATH`（不存在的条目 find_package 会跳过），
   所以包缺失的报错来自 `find_package` 自己（含它找过的路径）。
   版本号在生成时从 `CMakeLists.txt` 的 `THIRD_PARTY_BUILD_VERSION` 填入（占位符 `@THIRD_PARTY_BUILD_VERSION@`），

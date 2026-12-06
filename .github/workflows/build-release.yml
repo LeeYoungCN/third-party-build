@@ -179,8 +179,15 @@ jobs:
         run: |
           set -eo pipefail
           # buildPreset 只构建 "all"：每个三方仓在自己的 ExternalProject 步骤里装到 release/<preset>。
-          # 顶层没有 install 规则，Makefile 生成器（macOS/Linux）因此没有 install 目标，不能把它写进 targets。
+          # 接入脚本由下面的 install 步骤写出（Makefile 生成器没有 install 目标，不能写进 targets）。
           cmake --build --preset="${{ matrix.preset }}_build"
+
+      - name: Install access scripts
+        shell: bash
+        run: |
+          set -eo pipefail
+          # 安装前缀是 release/：写出 release/<preset>/cmake/（内层）与 release/cmake/（外层）。
+          cmake --install "out/build/${{ matrix.preset }}"
 
       # pin 改了但产物没重建时，打出来的包会带着旧版本发出去。这里在打包前就失败。
       - name: Verify pinned dependency versions
