@@ -37,14 +37,17 @@ arg_enable_build=1
 arg_target="all"
 
 arg_enable_install=1
-arg_component="all"
+arg_install_prefix=""
+
+arg_enable_ctest=1
+arg_ctest_case="all"
 
 arg_enable_list_param=1
 
 preset_array=("")
 
 cmake_source_dir="${ROOT_DIR}"
-cmake_build_dir=""
+cmake_binary_dir=""
 cmake_install_prefix=""
 cmake_build_type=""
 cmake_toolchain_file=""
@@ -85,10 +88,14 @@ function print_help() {
     echo "                                       Build all targets:    --build(default) or --build=all"
     echo "                                       List all target name: --build=list"
     echo ""
-    echo "        --install[=<component>]        Run CMake install. Default install all."
-    echo "                                       Install all components: --install(default) or --install=all"
-    echo "                                       List all component:     --install=list"
+    echo "        --install[=<prefix>]           Run CMake install. Default install all."
+    echo "                                       Install prefix: --install=<dir>"
+    echo "                                       Default prefix: release"
     echo ""
+    echo "        --ctest[=<ctest-case>]         Rerun ctest case TEST_ALL:    --ctest or --ctest=all"
+    echo "                                       Run target ctest case:        --ctest=<ctest-case>"
+    echo "                                       Run last failed ctest case:   --ctest=rerun"
+    echo "                                       List all gtest case:          --ctest=list"
     echo "        --list                         List cmake configure param."
     echo ""
     echo "        --help                         Get help info."
@@ -158,7 +165,7 @@ function list_cmake_configure_param_in_dir() {
 
 function list_cmake_configure_param() {
     if [ -n "${arg_preset}" ] && [ "${arg_preset}" != "all" ]; then
-        list_cmake_configure_param_in_dir "${cmake_build_dir}"
+        list_cmake_configure_param_in_dir "${cmake_binary_dir}"
     else
         find "${BUILDCACHE_ROOT_DIR}" -mindepth 1 -maxdepth 1 -type d -not -name '.*' -print0 2>/dev/null |
             while IFS= read -r -d '' dir; do
@@ -203,7 +210,7 @@ function init_cmake_preset() {
     if [ -n "${arg_preset}" ] && [ "${arg_preset}" != "all" ]; then
         cmake_preset="${arg_preset}"
     fi
-    cmake_build_dir="${BUILDCACHE_ROOT_DIR}/${cmake_preset}"
+    cmake_binary_dir="${BUILDCACHE_ROOT_DIR}/${cmake_preset}"
     external_build_dir="${EXTERNAL_ROOT_DIR}/${cmake_preset}"
 }
 
@@ -279,8 +286,12 @@ function init_cmake_configure_param() {
         ;;
     esac
 
-    # 交付根是 release/：install 写出 release/<preset>/（包）与 release/cmake/（接入脚本）。
-    cmake_install_prefix="${INSTALL_ROOT_DIR}"
+    if [ -z "${arg_install_prefix}" ]; then
+        # 交付根是 release/：install 写出 release/<preset>/（包）与 release/cmake/（接入脚本）。
+        cmake_install_prefix="${INSTALL_ROOT_DIR}"
+    else
+        cmake_install_prefix="${arg_install_prefix}"
+    fi
 
     if [ -n "${env_param_file}" ]; then
         # shellcheck disable=SC1090
@@ -295,11 +306,11 @@ function init_cmake_env() {
         return 0
     fi
 
-    if [ ! -d "${cmake_build_dir}" ]; then
+    if [ ! -d "${cmake_binary_dir}" ]; then
         print_log "[${cmake_preset}] CMake not configure." error
         exit 1
     fi
-    cmake_configure_param_cfg="${cmake_build_dir}/${BUILD_CONFIG_NAME}"
+    cmake_configure_param_cfg="${cmake_binary_dir}/${BUILD_CONFIG_NAME}"
 
     if [ -e "${cmake_configure_param_cfg}" ]; then
         # shellcheck disable=SC1090
@@ -316,18 +327,23 @@ function init_cmake_env() {
 }
 
 function cmake_configure() {
-    rm_dir "${cmake_build_dir}"
+    # 清本仓 build 树，避免增量 configure 带着上一次结论掩盖报错。
+    rm_dir "${cmake_binary_dir}"
+    # 清三方库步骤标记：让 ExternalProject 重走 configure/install（对象文件复用、不重编），
+    # 安装前缀等配置变化也能生效。
+    rm -rf "${external_build_dir}"/*/build/.stamp
 
     init_cmake_configure_param
 
     if cmake \
         -S "${cmake_source_dir}" \
-        -B "${cmake_build_dir}" \
+        -B "${cmake_binary_dir}" \
         -G "${cmake_generator}" \
         -DCMAKE_TOOLCHAIN_FILE="${cmake_toolchain_file}" \
         -DCMAKE_BUILD_TYPE="${cmake_build_type}" \
         -DCMAKE_INSTALL_PREFIX="${cmake_install_prefix}" \
         -DCMAKE_PRESET="${cmake_preset}" \
+        -DTHIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST="ON" \
         -DENV_PARAM_FILE="${env_param_file}"; then
         print_log "[${cmake_preset}] CMake configuration success." info
     else
@@ -338,14 +354,15 @@ function cmake_configure() {
 
 function cmake_build() {
     init_cmake_env
+    rm_dir "${external_install_dir}"
 
     readonly cmake_build_target="${arg_target}"
     case "${cmake_build_target}" in
     list)
-        cmake --build "${cmake_build_dir}" --target "help"
+        cmake --build "${cmake_binary_dir}" --target "help"
         ;;
     *)
-        if cmake --build "${cmake_build_dir}" --target "${cmake_build_target}" -j4; then
+        if cmake --build "${cmake_binary_dir}" --target "${cmake_build_target}" -j4; then
             print_log "[${cmake_preset}] CMake build success." info
         else
             print_log "[${cmake_preset}] CMake build failed." error
@@ -358,25 +375,54 @@ function cmake_build() {
 function cmake_install() {
     init_cmake_env
 
-    readonly cmake_install_component="${arg_component}"
+    rm_dir "${cmake_install_prefix}/cmake"
 
-    case ${cmake_install_component} in
+    if cmake --install "${cmake_binary_dir}"; then
+        print_log "[${cmake_preset}] installed to [${cmake_install_prefix}]" info
+    else
+        print_log "[${cmake_preset}] install to [${cmake_install_prefix}] failed." error
+        exit 1
+    fi
+}
+
+function run_ctest() {
+    init_cmake_env
+
+    # 与 CMakePresets.json 的 testPresets 对齐：同时输出文本日志和 JUnit 报告
+    local output_dir="${TESTING_ROOT_DIR}/${cmake_preset}_ctest"
+    local ctest_output_args=("--output-log" "${output_dir}/Test_ALL.log")
+    if ctest --help 2>/dev/null | grep -q -- '--output-junit'; then
+        ctest_output_args+=("--output-junit" "${output_dir}/Test_ALL.xml")
+    fi
+
+    case "${arg_ctest_case}" in
     list)
-        cmake --build "${cmake_build_dir}" --target "list_install_components" -j4
+        ctest --test-dir "${cmake_binary_dir}" -N
+        ;;
+    rerun)
+        create_dir "${output_dir}"
+        if ctest --rerun-failed --output-on-failure --test-dir "${cmake_binary_dir}" "${ctest_output_args[@]}"; then
+            print_log "[${cmake_preset}] ctest --rerun-failed success." info
+        else
+            print_log "[${cmake_preset}] ctest --rerun-failed failed." error
+            exit 1
+        fi
         ;;
     all)
-        if cmake --install "${cmake_build_dir}"; then
-            print_log "[${cmake_preset}] CMake install all success." info
+        create_dir "${output_dir}"
+        if ctest --output-on-failure --test-dir "${cmake_binary_dir}" "${ctest_output_args[@]}"; then
+            print_log "[${cmake_preset}] ctest all success." info
         else
-            print_log "[${cmake_preset}] CMake install all failed." error
+            print_log "[${cmake_preset}] ctest all failed." error
             exit 1
         fi
         ;;
     *)
-        if cmake --install "${cmake_build_dir}" --component "${cmake_install_component}"; then
-            print_log "CMake install component [${cmake_install_component}] success." info
+        create_dir "${output_dir}"
+        if ctest --output-on-failure --test-dir "${cmake_binary_dir}" -R "${arg_ctest_case}" "${ctest_output_args[@]}"; then
+            print_log "[${cmake_preset}] ctest run test case [${arg_ctest_case}] success." info
         else
-            print_log "CMake install component [${cmake_install_component}] failed." error
+            print_log "[${cmake_preset}] ctest run test case [${arg_ctest_case}] failed." info
             exit 1
         fi
         ;;
@@ -386,7 +432,7 @@ function cmake_install() {
 function main() {
     if ! ARGS=$(
         getopt -o c::s: \
-            --long clean::,install::,preset:,configure,build::,help,list \
+            --long clean::,install::,preset:,configure,build::,ctest::,help,list \
             -n "$0" -- "$@"
     ); then
         print_log "getopt failed." error
@@ -422,7 +468,14 @@ function main() {
         --install)
             arg_enable_install=0
             if [ -n "${2}" ]; then
-                arg_component="${2}"
+                arg_install_prefix="${2}"
+            fi
+            shift 2
+            ;;
+        --ctest)
+            arg_enable_ctest=0
+            if [ -n "${2}" ]; then
+                arg_ctest_case="${2}"
             fi
             shift 2
             ;;
@@ -452,7 +505,7 @@ function main() {
     readonly arg_enable_build
     readonly arg_target
     readonly arg_enable_install
-    readonly arg_component
+    readonly arg_enable_ctest
 
     init_cmake_preset
 
@@ -480,6 +533,10 @@ function main() {
 
     if [ ${arg_enable_install} -eq 0 ]; then
         cmake_install
+    fi
+
+    if [ ${arg_enable_ctest} -eq 0 ]; then
+        run_ctest
     fi
 }
 

@@ -23,6 +23,7 @@ cmake_binary_dir="@CMAKE_BINARY_DIR@"
 cmake_install_prefix="@CMAKE_INSTALL_PREFIX@"
 external_code_dir="@EXTERNAL_CODE_DIR@"
 external_root_dir="@EXTERNAL_ROOT_DIR@"
+external_install_dir="@EXTERNAL_INSTALL_DIR@"
 
 # 平台
 cmake_system_name="@CMAKE_SYSTEM_NAME@"
