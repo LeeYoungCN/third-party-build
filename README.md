@@ -63,6 +63,7 @@
 | `script/load_mingw_env.sh` | **仅本地**：把 `msys2/mingw64/bin` 放到 PATH 最前面，给 `win_mingw_*` / `win_clang_mingw_*` 的测试进程提供 `libstdc++-6.dll` 等运行时（缺目录会以 127 / `0xC0000135` 退出） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；只有网络类错误自动重试，`non-fast-forward`、冲突、tag 已存在等需要人处理的错误立即退出 |
 | `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包；推 tag 时发 Release（包 + `.sha256` + manifest + `SHA256SUMS.txt`），**不回写仓库** |
+| `test/consumer/` | 消费端冒烟测试工程（**独立 CMake 工程，不参与本仓构建**）：对 `release/cmake/` 做 `find_package` + 编译 + 链接 + 运行（gtest 写测试），并验证安装后 exe 能找到 dll；`ctest --preset <configurePreset>_ctest` 驱动，如 `win_msvc_x64_debug_ctest` |
 | `release/<preset>/` | **产物层**（**不进 git**）：交付产物 `cjson/`、`googletest/`、`sqlite3/` + 内层接入脚本 `cmake/`，可整目录拷给消费方或打包；origin 的 junction 与 CI 都指这里 |
 | `release/cmake/` | **产物层**（**不进 git**）：外层接入脚本 `ThirdPartyBuildConfig.cmake` + `preset_info.cmake`，消费方整目录拷成 `third_party/cmake/`；由 `cmake --install` 写出 |
 | `out/build/<preset>/` | **缓存层**（**不进 git**）：本工程自己的构建目录（CMakeCache/生成器文件/`third_party_build.conf`） |

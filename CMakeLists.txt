@@ -126,3 +126,63 @@ if (THIRD_PARTY_BUILD_TOP_LEVEL)
         DESTINATION "cmake")
 endif()
 
+# 消费端冒烟测试：把 test/consumer 当独立工程，用 ctest --build-and-test 驱动它
+# configure + build + 运行，验证 release/<preset>/ + release/cmake/ 真能被消费方用起来。
+# 默认关闭；CMakePresets.json 的 project_base 把它设为 ON，所以 cmake --preset 后
+# `ctest --preset <preset>_ctest` 直接可用。只有注册测试，不参与构建。
+option(THIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST
+       "注册消费端冒烟测试（ctest --build-and-test 独立工程）" OFF)
+
+if (THIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST)
+    if (NOT THIRD_PARTY_BUILD_TOP_LEVEL)
+        message(FATAL_ERROR "THIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST 只能用于顶层工程")
+    endif()
+
+    enable_testing()
+
+    # 消费端与本预设用同一个编译器：不显式指定时，ctest 进程的 PATH 上先出现的 clang 会被选中，
+    # 推断出的预设与本预设不一致（报“未知的 Clang target”）。
+    set(_tpb_consumer_options "")
+    if (CMAKE_C_COMPILER)
+        list(APPEND _tpb_consumer_options "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+    endif()
+    if (CMAKE_CXX_COMPILER)
+        list(APPEND _tpb_consumer_options "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}")
+    endif()
+
+    # cl.exe 依赖 VS 开发环境的 INCLUDE/LIB（IDE 里直接 ctest 时常常没有），
+    # 把 configure 时的环境带进测试进程；否则消费端 configure 会落到 PATH 上的 clang。
+    set(_tpb_consumer_environment "")
+    foreach(_tpb_consumer_env_var IN ITEMS INCLUDE LIB PATH)
+        if (DEFINED ENV{${_tpb_consumer_env_var}})
+            string(REPLACE ";" "\\;" _tpb_consumer_env_value "$ENV{${_tpb_consumer_env_var}}")
+            list(APPEND _tpb_consumer_environment "${_tpb_consumer_env_var}=${_tpb_consumer_env_value}")
+        endif()
+    endforeach()
+
+    # fixture：把当前构建结果装到 release/（install 会同时写出 release/<preset>/ 与 release/cmake/）。
+    add_test(NAME tpb_install_for_consumer
+        COMMAND ${CMAKE_COMMAND} --install ${CMAKE_BINARY_DIR})
+    set_tests_properties(tpb_install_for_consumer PROPERTIES FIXTURES_SETUP tpb_release)
+
+    # fixture：每次重配消费端目录。否则切换了编译器/预设后，smoke/consumer 里的旧缓存
+    # 会继续生效（表现为消费端仍用上一次的编译器）。
+    add_test(NAME tpb_clean_consumer_dir
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_BINARY_DIR}/smoke/consumer")
+    set_tests_properties(tpb_clean_consumer_dir PROPERTIES FIXTURES_SETUP tpb_consumer_clean)
+
+    add_test(NAME consumer_smoke
+        COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
+            "${CMAKE_SOURCE_DIR}/test/consumer"
+            "${CMAKE_BINARY_DIR}/smoke/consumer"
+            --build-generator "${CMAKE_GENERATOR}"
+            --build-options
+                ${_tpb_consumer_options}
+                -DTPB_ACCESS_DIR=${CMAKE_INSTALL_PREFIX}/cmake
+                -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+            --test-command ${CMAKE_CTEST_COMMAND} --output-on-failure)
+    set_tests_properties(consumer_smoke PROPERTIES
+        FIXTURES_REQUIRED "tpb_release;tpb_consumer_clean"
+        ENVIRONMENT "${_tpb_consumer_environment}")
+endif()
+

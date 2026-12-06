@@ -8,7 +8,8 @@
             "installDir": "${sourceDir}/release",
             "description": "Project base config. installDir 即交付根 release/（内含 <preset>/ 与 cmake/）。",
             "cacheVariables": {
-                "CMAKE_PRESET": "${presetName}"
+                "CMAKE_PRESET": "${presetName}",
+                "THIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST": "ON"
             }
         },
         {
@@ -377,6 +378,161 @@
             "configurePreset": "darwin_clang_release",
             "displayName": "Darwin Clang Release Build",
             "inherits": "project_build_base"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "project_TEST_ALL_base",
+            "hidden": true,
+            "description": "运行 ctest（消费端冒烟测试由 THIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST 控制，默认开启）。",
+            "output": {
+                "outputOnFailure": true,
+                "outputLogFile": "${sourceDir}/out/Testing/${presetName}/Test_ALL.log",
+                "outputJUnitFile": "${sourceDir}/out/Testing/${presetName}/Test_ALL.xml",
+                "verbosity": "verbose"
+            },
+            "execution": {
+                "jobs": 4,
+                "noTestsAction": "error"
+            }
+        },
+        {
+            "name": "windows_TEST_base",
+            "hidden": true,
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "inherits": "project_TEST_ALL_base"
+        },
+        {
+            "name": "win_msvc_x64_debug_ctest",
+            "displayName": "Win MSVC x64 Debug Ctest",
+            "configurePreset": "win_msvc_x64_debug",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_msvc_x64_release_ctest",
+            "displayName": "Win MSVC x64 Release Ctest",
+            "configurePreset": "win_msvc_x64_release",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_msvc_x86_debug_ctest",
+            "displayName": "Win MSVC x86 Debug Ctest",
+            "configurePreset": "win_msvc_x86_debug",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_msvc_x86_release_ctest",
+            "displayName": "Win MSVC x86 Release Ctest",
+            "configurePreset": "win_msvc_x86_release",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_clang_cl_debug_ctest",
+            "displayName": "Clang-Cl Debug Ctest",
+            "configurePreset": "win_clang_cl_debug",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_clang_cl_release_ctest",
+            "displayName": "Clang-Cl Release Ctest",
+            "configurePreset": "win_clang_cl_release",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_clang_msvc_debug_ctest",
+            "displayName": "Clang MSVC Debug Ctest",
+            "configurePreset": "win_clang_msvc_debug",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_clang_msvc_release_ctest",
+            "displayName": "Clang MSVC Release Ctest",
+            "configurePreset": "win_clang_msvc_release",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_clang_mingw_debug_ctest",
+            "displayName": "Clang MinGW Debug Ctest",
+            "configurePreset": "win_clang_mingw_debug",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_clang_mingw_release_ctest",
+            "displayName": "Clang MinGW Release Ctest",
+            "configurePreset": "win_clang_mingw_release",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_mingw_debug_ctest",
+            "displayName": "MinGW Debug Ctest",
+            "configurePreset": "win_mingw_debug",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "win_mingw_release_ctest",
+            "displayName": "MinGW Release Ctest",
+            "configurePreset": "win_mingw_release",
+            "inherits": "windows_TEST_base"
+        },
+        {
+            "name": "linux_TEST_base",
+            "hidden": true,
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            },
+            "inherits": "project_TEST_ALL_base"
+        },
+        {
+            "name": "linux_gnu_debug_ctest",
+            "displayName": "Linux GNU Debug Ctest",
+            "configurePreset": "linux_gnu_debug",
+            "inherits": "linux_TEST_base"
+        },
+        {
+            "name": "linux_gnu_release_ctest",
+            "displayName": "Linux GNU Release Ctest",
+            "configurePreset": "linux_gnu_release",
+            "inherits": "linux_TEST_base"
+        },
+        {
+            "name": "linux_clang_debug_ctest",
+            "displayName": "Linux Clang Debug Ctest",
+            "configurePreset": "linux_clang_debug",
+            "inherits": "linux_TEST_base"
+        },
+        {
+            "name": "linux_clang_release_ctest",
+            "displayName": "Linux Clang Release Ctest",
+            "configurePreset": "linux_clang_release",
+            "inherits": "linux_TEST_base"
+        },
+        {
+            "name": "darwin_TEST_base",
+            "hidden": true,
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "inherits": "project_TEST_ALL_base"
+        },
+        {
+            "name": "darwin_clang_debug_ctest",
+            "displayName": "Darwin Clang Debug Ctest",
+            "configurePreset": "darwin_clang_debug",
+            "inherits": "darwin_TEST_base"
+        },
+        {
+            "name": "darwin_clang_release_ctest",
+            "displayName": "Darwin Clang Release Ctest",
+            "configurePreset": "darwin_clang_release",
+            "inherits": "darwin_TEST_base"
         }
     ]
 }

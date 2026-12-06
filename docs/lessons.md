@@ -70,6 +70,31 @@
 - 提交 `92aa505 ci(release): gh 命令改用 GH_REPO，不依赖 git remote`；
   上游失败 run #34/#36（`softprops/action-gh-release` 报 other side closed 只是 #34 的表象）。
 
+## 2026-12-05 MSVC 编译无 BOM 的 UTF-8 中文注释源文件必须加 `/utf-8`
+
+**现象**
+- 新建的 `test/consumer/smoke_test.cpp`（UTF-8 无 BOM、带中文注释）用 MSVC（VS 18 Community / 14.52.37025）编译时，
+  报错全落在不相关的行上且自相矛盾：`smoke_test.cpp(23): error C2065: “db”: 未声明的标识符`、`C2143`，
+  而声明 `sqlite3 *db` 的那行本身不报错。
+
+**根因**
+- MSVC 遇到无 BOM 的源文件时按系统 ANSI 代码页（中文 Windows 是 GBK/936）解码。中文注释的 UTF-8 字节
+  被当作 GBK 字符序列，行尾字节被识别成 GBK 前导字节，把换行符“吃掉”，下一行代码被并进注释：
+  `sqlite3 *db = nullptr;` 整行消失，后续所有使用 `db` 的语句都报未声明。
+
+**修复/规避**
+- MSVC 加 `/utf-8`（等价 `/source-charset:utf-8 /execution-charset:utf-8`）：
+  `if (MSVC) add_compile_options(/utf-8) endif()`；或把源文件存成 UTF-8 with BOM；或注释只用 ASCII。
+  本仓 `test/consumer/CMakeLists.txt` 用第一种。
+
+**验证方式**
+- 加选项前构建失败（上述 C2065 系列）；加后同一目标配置/编译/链接/运行通过，输出 `sqlite3 3.54.1`，
+  `ctest` 的 `smoke_test` 通过。
+
+**适用范围**
+- 只在 MSVC（cl.exe）下、且源文件是“UTF-8 无 BOM + 非 ASCII 字符”时触发；clang-cl 与 GCC/Clang 按 UTF-8 处理，不受影响。
+- 关联：`test/consumer/CMakeLists.txt`，消费端冒烟测试。
+
 ## 2026-12-05 接入脚本改成零输入：包目录由脚本位置决定，预设名复用 preset_info 的同一份函数
 
 **现象**

@@ -1,7 +1,8 @@
 name: Build & Release
 
 # 结构对齐 origin 的 .github/workflows/cmake-multi-cmake-presets.yml：
-#   matrix(os, preset, compiler) -> 装编译器 -> cmake --preset -> cmake --build --preset -> 打包 -> artifact
+#   matrix(os, preset, compiler) -> 装编译器 -> cmake --preset -> cmake --build --preset
+#   -> cmake --install -> ctest --preset（消费端冒烟）-> 打包 -> artifact
 #   tag 触发时 release job 汇总所有包发布到 GitHub Release。
 #
 # 构建入口就是 CMakePresets.json（cmake --preset / cmake --build --preset），
@@ -51,45 +52,57 @@ jobs:
       matrix:
         include:
           # ---- Windows: clang-cl（MSVC ABI，debug/release 必须分开出包）----
+          # smoke: 构建完跑消费端冒烟测试（test/consumer，ctest --preset <preset>_ctest）
           - os: windows-latest
             preset: win_clang_cl_release
             compiler: clang
+            smoke: true
           - os: windows-latest
             preset: win_clang_cl_debug
             compiler: clang
+            smoke: true
           # ---- Windows: MinGW（ABI 不分叉，只出 release）----
+          # 冒烟测试暂不开：消费端 exe 需要 MSYS2 运行时 dll，runner 上 PATH 不保证
           - os: windows-latest
             preset: win_mingw_release
             compiler: mingw
+            smoke: false
           # ---- Windows: MSVC（cl.exe + Ninja，需 vcvars；MSVC ABI 必须 debug/release 双份）----
           - os: windows-latest
             preset: win_msvc_x64_debug
             compiler: msvc
             arch: x64
+            smoke: true
           - os: windows-latest
             preset: win_msvc_x64_release
             compiler: msvc
             arch: x64
+            smoke: true
           - os: windows-latest
             preset: win_msvc_x86_debug
             compiler: msvc
             arch: x86
+            smoke: true
           - os: windows-latest
             preset: win_msvc_x86_release
             compiler: msvc
             arch: x86
+            smoke: true
           # ---- Linux: gcc（ABI 不分叉，只出 release）----
           - os: ubuntu-latest
             preset: linux_gnu_release
             compiler: gcc
+            smoke: true
           # ---- Linux: clang（ABI 不分叉，只出 release）----
           - os: ubuntu-latest
             preset: linux_clang_release
             compiler: clang
+            smoke: true
           # ---- macOS: clang（ABI 不分叉，只出 release）----
           - os: macos-15
             preset: darwin_clang_release
             compiler: clang
+            smoke: true
 
     steps:
       - name: Checkout
@@ -188,6 +201,15 @@ jobs:
           set -eo pipefail
           # 安装前缀是 release/：写出 release/<preset>/cmake/（内层）与 release/cmake/（外层）。
           cmake --install "out/build/${{ matrix.preset }}"
+
+      # 消费端冒烟测试：用 test/consumer/ 这个独立工程对 release/ 里的交付物做
+      # find_package + 链接 + 运行，先确认包真的能被消费，再打包发出去。
+      - name: Run consumer smoke test
+        if: matrix.smoke == 'true'
+        shell: bash
+        run: |
+          set -eo pipefail
+          ctest --preset="${{ matrix.preset }}_ctest"
 
       # pin 改了但产物没重建时，打出来的包会带着旧版本发出去。这里在打包前就失败。
       - name: Verify pinned dependency versions

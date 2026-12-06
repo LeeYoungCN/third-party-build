@@ -333,6 +333,35 @@ Debug 构建可以直接接入；本地自己构建了 `win_mingw_debug/` 这类
   list(APPEND CMAKE_PREFIX_PATH "${PRESET_DIR}/googletest" "${PRESET_DIR}/cjson" "${PRESET_DIR}/sqlite3")
   ```
 
+### 验证接入（消费端冒烟测试）
+
+`test/consumer/` 是一个独立 CMake 工程，模拟消费方：include 外层接入脚本、`find_package` 三个库、
+用 gtest 写两个用例（cjson 解析、sqlite3 内存库查询），并验证运行时 dll 部署与安装后运行。
+它不参与本仓构建，两种跑法：
+
+```bash
+# 1. 手工跑（先有 release/<preset>/ 与 release/cmake/）
+./script/cmake_tools.sh --preset win_msvc_x64_debug --build --install
+cmake -S test/consumer -B out/smoke/consumer -G Ninja \
+      -DTPB_ACCESS_DIR="$PWD/release/cmake" -DCMAKE_BUILD_TYPE=Debug
+cmake --build out/smoke/consumer -j
+ctest --test-dir out/smoke/consumer --output-on-failure
+
+# 2. 由本仓 ctest 驱动（ctest --build-and-test，自动先 install 再配消费端）
+./script/cmake_tools.sh --preset win_msvc_x64_debug --build
+ctest --preset win_msvc_x64_debug_ctest
+```
+
+ctest preset 命名是 `<configurePreset>_ctest`（`cmake --list-presets` 可查），日志与 JUnit
+输出在 `out/Testing/<preset>/` 下。只要构建过本预设就能跑，每次运行会先 `cmake --install`
+刷新 `release/`。
+
+覆盖的内容：交付目录定位、头文件、导入库链接、运行时 dll 拷贝、安装后 exe 在无关 CWD 下启动、
+gtest 框架本身可用。测试注册由 `CMakePresets.json` 的 `project_base` 打开（
+`THIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST=ON`，`CMakeLists.txt` 里默认值是 `OFF`）；
+不走 preset、自己 `cmake -S . -B ...` 时需要显式加 `-DTHIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST=ON`。
+只多三条 ctest（install fixture / clean fixture / `consumer_smoke`），不影响构建产物。
+
 ### 消费方顶层接入示例
 
 典型做法：顶层 `CMakeLists.txt` include 接入脚本，子目录只做 `find_package`，拿不到才用自己的
@@ -426,7 +455,7 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256
 
 `.github/workflows/build-release.yml`：
 
-结构：矩阵 → 装编译器 → preset 构建 → 打包 → artifact → release。
+结构：矩阵 → 装编译器 → preset 构建 → install 接入脚本 → 消费端冒烟测试（`ctest --preset <p>_ctest`）→ 打包 → artifact → release。
 
 - **入口**：直接用 `CMakePresets.json`（`cmake --preset <p>` + `cmake --build --preset <p>_build`），
   不调用 `cmake_tools.sh`，也不需要 `load_msvc_env.sh`；
@@ -446,8 +475,11 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256
     写进 `GITHUB_ENV`，后面的 `cmake --preset win_msvc_x64_*` 才能找到 `cl.exe`；
 - **clang-cl 为什么不需要 vcvars**：它会自己按 registry 找 MSVC 的 `INCLUDE/LIB`；
   `win_msvc_*`（cl.exe + Ninja）不行，必须显式导入；
-- **不进 CI**：`win_msvc_x86_{debug,release}`、`win_clang_msvc_*`、`win_clang_mingw_*`
-  （后两者要求 PATH 里有 `clang.exe` / `clang++`，MinGW 目标还要求 `mingw64\bin` 提供 gcc 与 sysroot），
+- **消费端冒烟测试**：`Install access scripts` 之后跑 `ctest --preset <preset>_ctest`，用
+  `test/consumer/` 对 `release/` 里的交付物做 `find_package` + 链接 + 运行；`win_mingw_release`
+  暂不开（消费端 exe 需要 MSYS2 运行时 dll，runner 上不保证）；
+- **不进 CI**：`win_clang_msvc_*`、`win_clang_mingw_*`
+  （要求 PATH 里有 `clang.exe` / `clang++`，MinGW 目标还要求 `mingw64\bin` 提供 gcc 与 sysroot），
   本地用 `load_msvc_env.sh` + `cmake --preset` 构建后 `package.sh` 打包：
 
   ```bash

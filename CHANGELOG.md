@@ -26,6 +26,14 @@ CI 会校验 tag 与版本号一致。
 - `script/cmake_tools.sh` 的 `--install` 传 `-DCMAKE_INSTALL_PREFIX=release`；`--clean=install/all`
   仍只删 `release/<preset>`，`release/cmake/` 是共享的、不单独删。
 - `README.md`、`docs/usage.md` 的目录结构、安装前缀、接入说明同步。
+- 新增 `test/consumer/` 消费端冒烟测试（独立 CMake 工程，gtest 写用例）：验证交付目录能被
+  `find_package`、头文件/导入库能链接、运行时 dll 能部署、安装后的 exe 在无关 CWD 下能跑；
+  `CMakePresets.json` 为每个 configure preset 新增 `<configurePreset>_ctest` test preset，
+  用 `ctest --preset <configurePreset>_ctest` 驱动（如 `win_msvc_x64_debug_ctest`）。
+  选项 `THIRD_PARTY_BUILD_ENABLE_CONSUMER_TEST` 默认 `OFF`，由 `CMakePresets.json` 的
+  `project_base` 设为 `ON`（`cmake --preset` 日常开发与 CI 都走 preset）。
+- CI 在 `cmake --install` 之后增加消费端冒烟测试步骤（`smoke: true` 的矩阵项），
+  MinGW 项因 runner 上没有 MSYS2 运行时 dll 暂不开启。
 
 
 **破坏性变更**：4 个 MSVC 预设统一加 `win_` 前缀（`msvc_*` → `win_msvc_*`），与 Origin 侧的预设名对齐。
