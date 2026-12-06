@@ -103,6 +103,8 @@ cmake --build --preset win_msvc_x64_debug_build   # 构建（targets 只有 all�
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --configure --build --install
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --configure    # 只配置（打印摘要）
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --list         # 回看本次配置生成的全部参数
+./script/cmake_tools.sh --preset win_msvc_x64_debug --ctest        # 跑消费端冒烟测试（= --ctest=all）
+./script/cmake_tools.sh --preset win_msvc_x64_debug --install=<dir>  # 装到指定前缀（默认 release）
 
 # 清理（默认只删本工程构建目录，不动三方仓状态和 release/<preset>）
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean              # = --clean=build
@@ -110,6 +112,15 @@ cmake --build --preset win_msvc_x64_debug_build   # 构建（targets 只有 all�
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=install      # 会删 release/<preset>（本地产物，可重建）
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=all          # 以上全删
 ```
+
+各阶段只清自己的产物，空窗是精细控制的代价：
+
+- `--configure`：清 `out/build/<preset>`（避免增量 configure 掩盖报错）与三方库的
+  `out/external/<preset>/*/build/.stamp`（让 ExternalProject 重走 configure/install，对象文件复用、不重编；
+  安装前缀等配置变化也会生效）。
+- `--build`：清 `release/<preset>/`（三个库是 build 阶段 install 步骤的产出，重装后目录不留旧文件）。
+- `--install`：清 `release/<preset>/cmake/` 与 `release/cmake/`（两份接入脚本由本次 install 重写）。
+- `--ctest`：不清理；`all`/`rerun`/`<case>` 都带 `--no-tests=error`，没有注册测试会直接失败。
 
 脚本内部会调用 `source script/load_msvc_env.sh` 准备 MSVC 环境，所以 MSVC 预设不需要额外 export。
 配置摘要会打印并落到 `out/build/<preset>/third_party_build.conf`（键均为 `cmake_*` / `external_*` 风格）。
@@ -354,7 +365,8 @@ ctest --preset win_msvc_x64_debug_ctest
 
 ctest preset 命名是 `<configurePreset>_ctest`（`cmake --list-presets` 可查），日志与 JUnit
 输出在 `out/Testing/<preset>/` 下。只要构建过本预设就能跑，每次运行会先 `cmake --install`
-刷新 `release/`。
+刷新 `release/`。用脚本跑等价写法是 `./script/cmake_tools.sh --preset <p> --ctest`
+（另有 `--ctest=rerun`、`--ctest=<用例名>`、`--ctest=list`）。
 
 覆盖的内容：交付目录定位、头文件、导入库链接、运行时 dll 拷贝、安装后 exe 在无关 CWD 下启动、
 gtest 框架本身可用。测试注册由 `CMakePresets.json` 的 `project_base` 打开（

@@ -32,6 +32,9 @@
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --build
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --install
 
+# 跑消费端冒烟测试（先 build + install）
+./script/cmake_tools.sh --preset win_msvc_x64_debug --ctest
+
 # 清理：默认只清 out/build/<preset>；install/all 才会删 release/<preset>（本地构建产物，可重新生成）
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean
 ./script/cmake_tools.sh --preset win_msvc_x64_debug --clean=install

@@ -401,7 +401,7 @@ function run_ctest() {
         ;;
     rerun)
         create_dir "${output_dir}"
-        if ctest --rerun-failed --output-on-failure --test-dir "${cmake_binary_dir}" "${ctest_output_args[@]}"; then
+        if ctest --rerun-failed --output-on-failure --no-tests=error --test-dir "${cmake_binary_dir}" "${ctest_output_args[@]}"; then
             print_log "[${cmake_preset}] ctest --rerun-failed success." info
         else
             print_log "[${cmake_preset}] ctest --rerun-failed failed." error
@@ -410,7 +410,7 @@ function run_ctest() {
         ;;
     all)
         create_dir "${output_dir}"
-        if ctest --output-on-failure --test-dir "${cmake_binary_dir}" "${ctest_output_args[@]}"; then
+        if ctest --output-on-failure --no-tests=error --test-dir "${cmake_binary_dir}" "${ctest_output_args[@]}"; then
             print_log "[${cmake_preset}] ctest all success." info
         else
             print_log "[${cmake_preset}] ctest all failed." error
@@ -419,7 +419,7 @@ function run_ctest() {
         ;;
     *)
         create_dir "${output_dir}"
-        if ctest --output-on-failure --test-dir "${cmake_binary_dir}" -R "${arg_ctest_case}" "${ctest_output_args[@]}"; then
+        if ctest --output-on-failure --no-tests=error --test-dir "${cmake_binary_dir}" -R "${arg_ctest_case}" "${ctest_output_args[@]}"; then
             print_log "[${cmake_preset}] ctest run test case [${arg_ctest_case}] success." info
         else
             print_log "[${cmake_preset}] ctest run test case [${arg_ctest_case}] failed." info
