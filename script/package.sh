@@ -7,7 +7,7 @@
 #              + docs/usage.md（作为压缩包顶层的 USAGE.md），
 # 解压到消费方的 third_party/ 即可使用（包内布局与接入脚本要求的一致：
 # third_party/<preset>/ + third_party/cmake/），例如：
-#   unzip third_party_build-win_mingw_debug-v1.4.0.zip -d ../my_project/third_party
+#   unzip third_party_build-win_mingw_debug-v1.5.0.zip -d ../my_project/third_party
 #
 # 产物（out/pkg/）：
 #   third_party_build-<preset>-<tag>.zip|tar.gz      压缩包
@@ -17,7 +17,7 @@
 #
 # 用法：
 #   ./package.sh --preset <preset> [--tag <tag>]
-#   ./package.sh --preset win_mingw_debug --tag v1.4.0
+#   ./package.sh --preset win_mingw_debug --tag v1.5.0
 SCRIPT_DIR="$(
     cd "$(dirname "$0")" || exit 1
     pwd
@@ -54,7 +54,7 @@ function print_help() {
     echo ""
     echo "    -t, --tag=<tag>                    Tag used in archive name, default: v<THIRD_PARTY_BUILD_VERSION>"
     echo "                                       from CMakeLists.txt (yyyyMMdd if unavailable)."
-    echo "                                       Example: v1.4.0 -> third_party_build-win_mingw_debug-v1.4.0.zip"
+    echo "                                       Example: v1.5.0 -> third_party_build-win_mingw_debug-v1.5.0.zip"
     echo ""
     echo "        --help                         Get help info."
     echo ""

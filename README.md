@@ -8,8 +8,8 @@
 与具体消费方无关；本机常见用法是把 `release/` 目录联接成某个工程的 `third_party/`
 （例如 `mklink /J third_party E:\code\third-party-build\release`），但这只是消费方式之一。
 
-**当前版本：v1.4.0**（`CMakeLists.txt` 里的 `set(THIRD_PARTY_BUILD_VERSION "1.4.0")`）。
-发版就打同名 tag（`v1.4.0`）：CI 会校验 tag 与这个版本号一致，不一致直接失败。
+**当前版本：v1.5.0**（`CMakeLists.txt` 里的 `set(THIRD_PARTY_BUILD_VERSION "1.5.0")`）。
+发版就打同名 tag（`v1.5.0`）：CI 会校验 tag 与这个版本号一致，不一致直接失败。
 
 > `release/` 是**构建产物，不进 git**（`.gitignore` 已忽略）。产物来源只有两个：
 > 本地构建，或从 GitHub Release 下载压缩包（附 `.sha256` / `.manifest.json` / `SHA256SUMS.txt`）。
@@ -109,20 +109,20 @@
 
 ```bash
 ./script/package.sh --preset win_mingw_debug
-# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION -> v1.4.0
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.4.0.zip
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.4.0.manifest.json（包版本 + 库文件逐项 SHA256）
+# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION -> v1.5.0
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.zip
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.manifest.json（包版本 + 库文件逐项 SHA256）
 
-./script/package.sh --preset win_mingw_debug --tag v1.4.0-rc1   # 显式覆盖包名里的版本
+./script/package.sh --preset win_mingw_debug --tag v1.5.0-rc1   # 显式覆盖包名里的版本
 ```
 
 压缩包顶层是 `<preset>/`（`release/<preset>/` 的全部内容：`cjson/`、`googletest/`、`sqlite3/`）、
 `cmake/`（接入脚本 + 预设推断）与 `USAGE.md`（即 `docs/usage.md`），解压到消费方的 `third_party/` 即可：
 
 ```bash
-unzip ThirdPartyBuild-win_mingw_debug-v1.4.0.zip -d ../my_project/third_party
-sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256   # 校验
+unzip ThirdPartyBuild-win_mingw_debug-v1.5.0.zip -d ../my_project/third_party
+sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256   # 校验
 ```
 
 解压后是 `<third_party>/<preset>/{cjson,googletest,sqlite3}` + `<third_party>/cmake/`，正好是接入脚本
@@ -170,13 +170,13 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256   # 校验
 # 1. 先把 CMakeLists.txt 里的 THIRD_PARTY_BUILD_VERSION 改成要发的版本
 #    并同步更新 CHANGELOG.md
 # 2. 打同名 tag 并推送
-git tag v1.4.0
-git push origin v1.4.0     # 触发 workflow，完成后 Release 附件里是 10 个包
+git tag v1.5.0
+git push origin v1.5.0     # 触发 workflow，完成后 Release 附件里是 10 个包
                            # + 各自 .sha256 + .manifest.json，外加汇总的 SHA256SUMS.txt
 ```
 
-CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.4.0` ↔ `1.4.0`），不一致直接失败，
-避免打错版本号；包名里的版本与 tag 完全相同（`third_party_build-win_msvc_x64_release-v1.4.0.zip`）。
+CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.5.0` ↔ `1.5.0`），不一致直接失败，
+避免打错版本号；包名里的版本与 tag 完全相同（`third_party_build-win_msvc_x64_release-v1.5.0.zip`）。
 打包后还有一道 `Verify manifest against pins`：直接复核压缩包里 manifest 记录的各包版本与
 `GTEST_GIT_TAG`/`CJSON_GIT_TAG`/`SQLITE3_VERSION` 一致。
 

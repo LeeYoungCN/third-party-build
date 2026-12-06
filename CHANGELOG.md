@@ -8,7 +8,7 @@ CI 会校验 tag 与版本号一致。
 > `third-party-build`。本文件历史条目中已删除的旧文件/旧 target/旧变量仍按当时的名字书写
 > （`third_lib.cmake`、`third_lib::cjson` 等）。
 
-## [未发布]
+## [1.5.0] - 2026-12-06
 
 ### 变更
 
@@ -35,6 +35,15 @@ CI 会校验 tag 与版本号一致。
 - CI 在 `cmake --install` 之后增加消费端冒烟测试步骤（`smoke: true` 的矩阵项），
   MinGW 项因 runner 上没有 MSYS2 运行时 dll 暂不开启。
 
+### 升级注意
+
+- 消费方要把接入脚本**整目录**拷成 `third_party/cmake/`（`ThirdPartyBuildConfig.cmake` + `preset_info.cmake`），
+  只拷外层一个文件会 `FATAL_ERROR`。
+- 1.3.0 的“包根”布局（`third_party/` 下直接是 `cjson/`、`googletest/`、`sqlite3/`）不再支持，需要改用
+  `third_party/<preset>/` 的包目录。
+- `cmake --install` 的默认前缀从 `release/<preset>` 改为 `release`，脚本里写死旧前缀的地方要跟着改。
+
+## [1.4.0] - 2026-12-06
 
 **破坏性变更**：4 个 MSVC 预设统一加 `win_` 前缀（`msvc_*` → `win_msvc_*`），与 Origin 侧的预设名对齐。
 Origin 按 preset 名下载 `third_party_build-<preset>-<tag>.zip`，因此本版 Release 附件名、

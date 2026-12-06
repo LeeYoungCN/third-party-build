@@ -208,7 +208,7 @@ mkdir -p ../my_project/third_party/cmake
 cp -a release/cmake/. ../my_project/third_party/cmake/
 
 # 方式 2：从 GitHub Release 下载压缩包（顶层就是 <preset>/ + cmake/ + USAGE.md）
-unzip ThirdPartyBuild-<preset>-v1.4.0.zip -d ../my_project/third_party
+unzip ThirdPartyBuild-<preset>-v1.5.0.zip -d ../my_project/third_party
 ```
 
 ---
@@ -443,12 +443,12 @@ set_target_properties(demo PROPERTIES
 
 ```bash
 ./script/package.sh --preset win_mingw_debug
-# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION（当前 1.4.0）：
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.4.0.zip
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.4.0.manifest.json
+# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION（当前 1.5.0）：
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.zip
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.manifest.json
 
-./script/package.sh --preset win_mingw_debug --tag v1.4.0-rc1   # 显式覆盖
+./script/package.sh --preset win_mingw_debug --tag v1.5.0-rc1   # 显式覆盖
 ```
 
 Linux / macOS 生成 `.tar.gz`。压缩包内容 = 顶层 `<preset>/`（`release/<preset>/` 全部文件）
@@ -456,8 +456,8 @@ Linux / macOS 生成 `.tar.gz`。压缩包内容 = 顶层 `<preset>/`（`release
 解压到 `third_party/` 即可直接使用：
 
 ```bash
-unzip ThirdPartyBuild-win_mingw_debug-v1.4.0.zip -d ../my_project/third_party
-sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256
+unzip ThirdPartyBuild-win_mingw_debug-v1.5.0.zip -d ../my_project/third_party
+sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256
 # manifest: 各三方包版本 + archive SHA256 + lib/bin 逐文件 SHA256
 ```
 
@@ -513,8 +513,8 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.4.0.zip.sha256
 
 ```bash
 # 先改 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION，更新 CHANGELOG.md，再打同名 tag
-git tag v1.4.0
-git push origin v1.4.0     # 完成后 Release 附件是 10 个包
+git tag v1.5.0
+git push origin v1.5.0     # 完成后 Release 附件是 10 个包
                            # + 各自 .sha256 与 .manifest.json，外加汇总的 SHA256SUMS.txt
 ```
 
@@ -522,15 +522,15 @@ git push origin v1.4.0     # 完成后 Release 附件是 10 个包
 
 ```bash
 ./script/git_oper.sh push master            # 推本地 master
-./script/git_oper.sh push v1.4.0            # 推 tag（远端已有同名 tag 会失败）
-./script/git_oper.sh push v1.4.0 -f         # = git push -f origin v1.4.0，tag 改指后重推
+./script/git_oper.sh push v1.5.0            # 推 tag（远端已有同名 tag 会失败）
+./script/git_oper.sh push v1.5.0 -f         # = git push -f origin v1.5.0，tag 改指后重推
 ./script/git_oper.sh fetch --tags           # 把远端 tag 同步到本地（含被改写的）
 ./script/git_oper.sh pull master            # 拉远端 master 并 rebase
 ./script/git_oper.sh list                   # 看本地分支/tag
 ```
 
-CI 会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.4.0` ↔ `1.4.0`），不一致直接失败；
-包名与 tag 完全一致：`ThirdPartyBuild-<preset>-v1.4.0.zip`。
+CI 会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.5.0` ↔ `1.5.0`），不一致直接失败；
+包名与 tag 完全一致：`ThirdPartyBuild-<preset>-v1.5.0.zip`。
 
 **产物不回写仓库**：`release/` 已 gitignore，CI 没有 `publish` job。master push 只验证能构建
 并上传 artifact；推 tag 只发 Release（包 + `.sha256` + `.manifest.json` + `SHA256SUMS.txt`）。
