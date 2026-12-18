@@ -7,7 +7,7 @@ name: Build & Release
 #
 # 构建入口就是 CMakePresets.json（cmake --preset / cmake --build --preset），
 # 不经过 script/cmake_tools.sh，也不需要 script/load_msvc_env.sh：
-#   - Windows 侧用 clang-cl（LLVM 22）、MinGW（MSYS2）和 MSVC（cl.exe + Ninja）三种编译器；
+#   - Windows 侧用 clang-cl（LLVM 22）、MinGW（MSYS2 UCRT64）和 MSVC（cl.exe + Ninja）三种编译器；
 #     clang-cl 会自行定位 MSVC 的 INCLUDE/LIB（走 registry），所以不需要 vcvars/vswhere；
 #   - win_msvc_*（cl.exe + Ninja）必须先把 vcvars 环境导入进程，CI 用
 #     ilammy/msvc-dev-cmd 导入；win_msvc_x64_debug 必须由 CI 产出，否则 origin 默认的
@@ -61,12 +61,12 @@ jobs:
             preset: win_clang_cl_debug
             compiler: clang
             smoke: true
-          # ---- Windows: MinGW（ABI 不分叉，只出 release）----
-          # 冒烟测试暂不开：消费端 exe 需要 MSYS2 运行时 dll，runner 上 PATH 不保证
+          # ---- Windows: MinGW（MSYS2 UCRT64，ABI 不分叉，只出 release）----
+          # 运行时 dll 目录（C:\msys64\ucrt64\bin）已写入 GITHUB_PATH，冒烟测试可直接跑
           - os: windows-latest
             preset: win_mingw_release
             compiler: mingw
-            smoke: false
+            smoke: true
           # ---- Windows: MSVC（cl.exe + Ninja，需 vcvars；MSVC ABI 必须 debug/release 双份）----
           - os: windows-latest
             preset: win_msvc_x64_debug
@@ -467,7 +467,7 @@ jobs:
             的老解压方式会报错，请用 `third_party/cmake/` + `third_party/<preset>/`。
           - **新增消费端冒烟测试**：`test/consumer/` 是独立 CMake 工程，`CMakePresets.json` 为每个 configure
             preset 提供 `<configurePreset>_ctest`；`ctest --preset <configurePreset>_ctest` 会先
-            `cmake --install`，再对交付目录 `find_package`、真实编译链接并运行。CI 构建后会跑（MinGW 除外）。
+            `cmake --install`，再对交付目录 `find_package`、真实编译链接并运行。CI 构建后会跑。
 
           ## 附件说明
 

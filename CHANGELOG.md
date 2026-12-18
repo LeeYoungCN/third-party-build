@@ -16,6 +16,9 @@ CI 会校验 tag 与版本号一致。
   CI 安装 `mingw-w64-ucrt-x86_64-{gcc,make}`，PATH 改用 `C:\msys64\ucrt64\bin`。
   UCRT64 与旧的 mingw64 工具链 CRT（UCRT vs MSVCRT）不兼容，已有的 `release/win_mingw_release` 产物需用
   UCRT64 重新构建。
+- `script/cmake_tools.sh` 的 `win_mingw_*` / `win_clang_mingw_*` 分支加载 `load_mingw_env.sh`，
+  修复本地构建/测试未把 `ucrt64/bin` 加入 PATH 的问题。
+- CI 的 `win_mingw_release` 开启消费端冒烟测试（UCRT64 运行时目录已写入 `GITHUB_PATH`）。
 
 ## [1.5.0] - 2026-12-06
 

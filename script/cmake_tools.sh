@@ -54,7 +54,6 @@ cmake_toolchain_file=""
 cmake_generator=""
 cmake_preset=""
 cmake_build_target=""
-cmake_install_component=""
 cmake_configure_param_cfg=""
 ARCHITECTURE="x64"
 env_param_file=""
@@ -240,10 +239,12 @@ function init_cmake_configure_param() {
         win_clang_mingw_debug | win_clang_mingw_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_clang_mingw.cmake"
             cmake_generator="MinGW Makefiles"
+            env_param_file="${SCRIPT_DIR}/load_mingw_env.sh"
             ;;
         win_mingw_debug | win_mingw_release)
             cmake_toolchain_file="${TOOLCHAIN_FILE_DIR}/win_mingw.cmake"
             cmake_generator="MinGW Makefiles"
+            env_param_file="${SCRIPT_DIR}/load_mingw_env.sh"
             ;;
         *)
             print_log "Preset: ${cmake_preset} error!" error

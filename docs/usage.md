@@ -489,7 +489,7 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.6.0.zip.sha256
   `win_msvc_*`（cl.exe + Ninja）不行，必须显式导入；
 - **消费端冒烟测试**：`Install access scripts` 之后跑 `ctest --preset <preset>_ctest`，用
   `test/consumer/` 对 `release/` 里的交付物做 `find_package` + 链接 + 运行；`win_mingw_release`
-  暂不开（消费端 exe 需要 MSYS2 运行时 dll，runner 上不保证）；
+  也开启（UCRT64 运行时目录 `C:\msys64\ucrt64\bin` 已加入 `GITHUB_PATH`）；
 - **不进 CI**：`win_clang_msvc_*`、`win_clang_mingw_*`
   （要求 PATH 里有 `clang.exe` / `clang++`，MinGW 目标还要求 `ucrt64\bin` 提供 gcc 与 sysroot），
   本地用 `load_msvc_env.sh` + `cmake --preset` 构建后 `package.sh` 打包：

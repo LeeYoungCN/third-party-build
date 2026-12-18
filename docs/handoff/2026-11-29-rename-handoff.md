@@ -88,7 +88,7 @@ cmake --preset msvc_x64_release  # 重新生成 out/（需先 source script/load
 | bash | `D:/ProgramFiles/Git/bin/bash.exe`（**不要用** PATH 里的 WSL bash，`uname -s` = Linux 会走错预设） |
 | MSVC | VS 18 Community，MSVC 14.52.37025，Windows Kits 10.0.26100.0；`script/load_msvc_env.sh` 用 `vswhere` 自动探测，**先** `export ARCHITECTURE=x64\|x86` 再 `source` |
 | clang | `D:/ProgramFiles/LLVM/bin`（22.1.8），`win_clang_*` 预设要求它在 PATH |
-| MinGW | `D:/ProgramFiles/msys2/mingw64/bin`，`win_mingw_*` / `win_clang_mingw_*` 需要 |
+| MinGW | `D:/ProgramFiles/msys2/ucrt64/bin`，`win_mingw_*` / `win_clang_mingw_*` 需要 |
 | pyyaml | `C:\Users\a1175\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`；系统 `python` 无 yaml，且默认编码是 GBK（读 UTF-8 文件要 `encoding='utf-8'`） |
 | 沙箱 | DSH 受限沙箱在此盘符建 workspace 失败（`SetNamedSecurityInfoW failed (Win32 5)`），所有 shell 调用需 `danger-full-access` |
 | 坑 | PowerShell 传 `bash -c "...."` 时引号/反引号/`|` 会被吞：复杂命令写成 `.sh` 文件再执行 |
@@ -104,7 +104,7 @@ cmake --preset msvc_x64_release
 cmake --build --preset msvc_x64_release_build     # targets 只有 all，安装由 ExternalProject 完成
 
 # 非 MSVC 示例
-export PATH="/d/ProgramFiles/LLVM/bin:/d/ProgramFiles/msys2/mingw64/bin:$PATH"
+export PATH="/d/ProgramFiles/LLVM/bin:/d/ProgramFiles/msys2/ucrt64/bin:$PATH"
 cmake --preset win_mingw_release && cmake --build --preset win_mingw_release_build
 
 # 打包（产物在 out/pkg/，带 .sha256 + .manifest.json）
