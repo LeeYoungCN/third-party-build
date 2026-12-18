@@ -8,8 +8,8 @@
 与具体消费方无关；本机常见用法是把 `release/` 目录联接成某个工程的 `third_party/`
 （例如 `mklink /J third_party E:\code\third-party-build\release`），但这只是消费方式之一。
 
-**当前版本：v1.5.0**（`CMakeLists.txt` 里的 `set(THIRD_PARTY_BUILD_VERSION "1.5.0")`）。
-发版就打同名 tag（`v1.5.0`）：CI 会校验 tag 与这个版本号一致，不一致直接失败。
+**当前版本：v1.6.0**（`CMakeLists.txt` 里的 `set(THIRD_PARTY_BUILD_VERSION "1.6.0")`）。
+发版就打同名 tag（`v1.6.0`）：CI 会校验 tag 与这个版本号一致，不一致直接失败。
 
 > `release/` 是**构建产物，不进 git**（`.gitignore` 已忽略）。产物来源只有两个：
 > 本地构建，或从 GitHub Release 下载压缩包（附 `.sha256` / `.manifest.json` / `SHA256SUMS.txt`）。
@@ -63,7 +63,7 @@
 | `script/package.sh` | 把 `release/<preset>` 打成 `out/pkg/*.zip`（Windows）或 `*.tar.gz`（Linux/macOS）+ `.sha256` + `.manifest.json`，打包时注入 `cmake/ThirdPartyBuildConfig.cmake` 与 `USAGE.md` |
 | `script/load_msvc_env.sh` | **仅本地（Git Bash/MSYS2）**：只导出 `cl.exe` + Ninja 需要的 `PATH/INCLUDE/LIB`，VS/MSVC/SDK 三处版本写在文件头（换机器改这三行；CI 用 clang-cl，不需要） |
 | `script/load_msvc_env.ps1` | **仅本地（PowerShell）**：`vswhere` 定位 VS 后执行 `vcvarsall.bat`，把完整 VS 环境导入当前会话；需要 MSBuild / vcpkg / C++/WinRT 时用它替代上面的 `.sh`（点源执行：`. .\script\load_msvc_env.ps1 [-Architecture x86]`） |
-| `script/load_mingw_env.sh` | **仅本地**：把 `msys2/mingw64/bin` 放到 PATH 最前面，给 `win_mingw_*` / `win_clang_mingw_*` 的测试进程提供 `libstdc++-6.dll` 等运行时（缺目录会以 127 / `0xC0000135` 退出） |
+| `script/load_mingw_env.sh` | **仅本地**：把 `msys2/ucrt64/bin` 放到 PATH 最前面，给 `win_mingw_*` / `win_clang_mingw_*` 的测试进程提供 `libstdc++-6.dll` 等运行时（缺目录会以 127 / `0xC0000135` 退出） |
 | `script/git_oper.sh` | git 操作封装：`pull [<branch>]` / `push <分支\|tag> [-f]` / `fetch [--tags]` / `list`；只有网络类错误自动重试，`non-fast-forward`、冲突、tag 已存在等需要人处理的错误立即退出 |
 | `.github/workflows/build-release.yml` | CI：10 个预设矩阵构建、打包；推 tag 时发 Release（包 + `.sha256` + manifest + `SHA256SUMS.txt`），**不回写仓库** |
 | `test/consumer/` | 消费端冒烟测试工程（**独立 CMake 工程，不参与本仓构建**）：对 `release/cmake/` 做 `find_package` + 编译 + 链接 + 运行（gtest 写测试），并验证安装后 exe 能找到 dll；`ctest --preset <configurePreset>_ctest` 驱动，如 `win_msvc_x64_debug_ctest` |
@@ -109,20 +109,20 @@
 
 ```bash
 ./script/package.sh --preset win_mingw_debug
-# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION -> v1.5.0
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.zip
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256
-# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.5.0.manifest.json（包版本 + 库文件逐项 SHA256）
+# 默认版本取 CMakeLists.txt 的 THIRD_PARTY_BUILD_VERSION -> v1.6.0
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.6.0.zip
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.6.0.zip.sha256
+# -> out/pkg/ThirdPartyBuild-win_mingw_debug-v1.6.0.manifest.json（包版本 + 库文件逐项 SHA256）
 
-./script/package.sh --preset win_mingw_debug --tag v1.5.0-rc1   # 显式覆盖包名里的版本
+./script/package.sh --preset win_mingw_debug --tag v1.6.0-rc1   # 显式覆盖包名里的版本
 ```
 
 压缩包顶层是 `<preset>/`（`release/<preset>/` 的全部内容：`cjson/`、`googletest/`、`sqlite3/`）、
 `cmake/`（接入脚本 + 预设推断）与 `USAGE.md`（即 `docs/usage.md`），解压到消费方的 `third_party/` 即可：
 
 ```bash
-unzip ThirdPartyBuild-win_mingw_debug-v1.5.0.zip -d ../my_project/third_party
-sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256   # 校验
+unzip ThirdPartyBuild-win_mingw_debug-v1.6.0.zip -d ../my_project/third_party
+sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.6.0.zip.sha256   # 校验
 ```
 
 解压后是 `<third_party>/<preset>/{cjson,googletest,sqlite3}` + `<third_party>/cmake/`，正好是接入脚本
@@ -151,16 +151,16 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256   # 校验
 - **编译器准备**（仅 CI 步骤，跟 preset 无关）：
   - clang-cl：`choco upgrade llvm --version=22.1.8` 并校验 `clang version 22.x`
     （VS 18 的 MSVC STL 14.52 要求 Clang 22+，runner 自带的 LLVM 20 会报 STL1000）；
-  - MinGW：用 MSYS2 `pacman` 装 `mingw-w64-x86_64-{gcc,make}`，把 `C:\msys64\mingw64\bin` 加入 PATH。
+  - MinGW：用 MSYS2 `pacman` 装 `mingw-w64-ucrt-x86_64-{gcc,make}`，把 `C:\msys64\ucrt64\bin` 加入 PATH。
 - **不需要 MSVC 环境**：clang-cl 会自己定位 MSVC 的 `INCLUDE/LIB`（走注册表），所以 CI 里没有
   `vcvars`，也不 `source script/load_msvc_env.sh`（那个脚本只服务本地的 `win_msvc_*` 预设）。
 - **不进 CI**：`win_msvc_{x64,x86}_{debug,release}`（cl.exe + Ninja 必须先导入 vcvars）、
   `win_clang_msvc_*` 与 `win_clang_mingw_*`（依赖本机 clang/clang++ 与 MinGW sysroot），
   这三族仍在本地用 `script/load_msvc_env.sh` + `cmake --preset` 构建，产物同样用 `package.sh` 打包。
   其中 `win_clang_*` 预设要求 `clang.exe` / `clang++.exe` **在 PATH 里**（toolchain 文件只写文件名，
-  不再缓存写死的安装路径）；MinGW 目标的预设还要求 `mingw64\bin`（gcc 与 sysroot）在 PATH 里：
+  不再缓存写死的安装路径）；MinGW 目标的预设还要求 `ucrt64\bin`（gcc 与 sysroot）在 PATH 里：
   ```bash
-  export PATH="/d/ProgramFiles/LLVM/bin:/d/ProgramFiles/msys2/mingw64/bin:$PATH"
+  export PATH="/d/ProgramFiles/LLVM/bin:/d/ProgramFiles/msys2/ucrt64/bin:$PATH"
   cmake --preset win_clang_msvc_release && cmake --build --preset win_clang_msvc_release_build
   ```
 
@@ -170,13 +170,13 @@ sha256sum -c ThirdPartyBuild-win_mingw_debug-v1.5.0.zip.sha256   # 校验
 # 1. 先把 CMakeLists.txt 里的 THIRD_PARTY_BUILD_VERSION 改成要发的版本
 #    并同步更新 CHANGELOG.md
 # 2. 打同名 tag 并推送
-git tag v1.5.0
-git push origin v1.5.0     # 触发 workflow，完成后 Release 附件里是 10 个包
+git tag v1.6.0
+git push origin v1.6.0     # 触发 workflow，完成后 Release 附件里是 10 个包
                            # + 各自 .sha256 + .manifest.json，外加汇总的 SHA256SUMS.txt
 ```
 
-CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.5.0` ↔ `1.5.0`），不一致直接失败，
-避免打错版本号；包名里的版本与 tag 完全相同（`third_party_build-win_msvc_x64_release-v1.5.0.zip`）。
+CI 第一步会校验 `tag` 与 `THIRD_PARTY_BUILD_VERSION` 一致（`v1.6.0` ↔ `1.6.0`），不一致直接失败，
+避免打错版本号；包名里的版本与 tag 完全相同（`third_party_build-win_msvc_x64_release-v1.6.0.zip`）。
 打包后还有一道 `Verify manifest against pins`：直接复核压缩包里 manifest 记录的各包版本与
 `GTEST_GIT_TAG`/`CJSON_GIT_TAG`/`SQLITE3_VERSION` 一致。
 

@@ -8,6 +8,15 @@ CI 会校验 tag 与版本号一致。
 > `third-party-build`。本文件历史条目中已删除的旧文件/旧 target/旧变量仍按当时的名字书写
 > （`third_lib.cmake`、`third_lib::cjson` 等）。
 
+## [1.6.0] - 2026-12-19
+
+### 变更
+
+- MinGW 工具链切换为 MSYS2 UCRT64：`script/load_mingw_env.sh` 改指 `/D/ProgramFiles/msys2/ucrt64`；
+  CI 安装 `mingw-w64-ucrt-x86_64-{gcc,make}`，PATH 改用 `C:\msys64\ucrt64\bin`。
+  UCRT64 与旧的 mingw64 工具链 CRT（UCRT vs MSVCRT）不兼容，已有的 `release/win_mingw_release` 产物需用
+  UCRT64 重新构建。
+
 ## [1.5.0] - 2026-12-06
 
 ### 变更

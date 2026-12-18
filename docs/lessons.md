@@ -7,6 +7,33 @@
 > 旧文件/旧 target/旧变量仍按当时的名字书写（`third_lib.cmake`、`third_lib::cjson` 等），
 > 便于对照当时的报错与提交。
 
+## 2026-12-19 MinGW 工具链从 mingw64 切换为 MSYS2 UCRT64
+
+**现象**
+- 本机与 CI 原来都用 MSYS2 的 `mingw64` 环境（MSVCRT），需要统一到 `ucrt64`（UCRT）。
+
+**根因**
+- MSYS2 的 `mingw64` 与 `ucrt64` 是两套不同 CRT 的 GCC 工具链（MSVCRT vs UCRT），
+  混用编译产物会出现运行时库不一致；PATH / pacman 包名也必须整套切换，不能只换其中一个。
+
+**修复/规避**
+- `script/load_mingw_env.sh`：`MINGW_PATH` 改 `/D/ProgramFiles/msys2/ucrt64`。
+- `.github/workflows/build-release.yml`：MSYS2 安装包改为 `mingw-w64-ucrt-x86_64-{gcc,make}`，
+  `GITHUB_PATH` 写 `C:\msys64\ucrt64\bin`。
+- 文档中的 MinGW 环境路径与包名同步（`README.md`、`docs/usage.md`）；参考 origin 项目
+  `21489fe build(ci): MinGW 工具链切换为 MSYS2 UCRT64`。
+
+**验证方式**
+- `bash -n script/load_mingw_env.sh` 通过；未在本地重新构建/测试（未要求）；
+  CI 需推送到远端后由 workflow 验证。
+
+**适用范围**
+- Windows + MSYS2 MinGW-w64 GCC（`win_mingw_*` 与 `win_clang_mingw_*` 的 sysroot/运行时）；
+  MSVC、Linux、macOS 不受影响。切换后旧的 `release/win_mingw_release` 产物仍是 MSVCRT，需用 UCRT64 重建。
+
+**关联**
+- `script/load_mingw_env.sh`、`.github/workflows/build-release.yml`、`README.md`、`docs/usage.md`、`CHANGELOG.md`。
+
 ## 2026-12-06 交付根改 release 维度：`CMAKE_INSTALL_PREFIX` 与 `EXTERNAL_INSTALL_DIR` 必须一起改
 
 **现象**

@@ -151,13 +151,13 @@ jobs:
             exit 1
           fi
 
-      - name: Update MinGW via MSYS2 (Windows GCC only)
+      - name: Update UCRT64 MinGW via MSYS2 (Windows GCC only)
         if: matrix.os == 'windows-latest' && matrix.compiler == 'mingw'
         run: |
           C:\msys64\usr\bin\bash -lc "pacman -Sy --noconfirm"
-          C:\msys64\usr\bin\bash -lc "pacman -S --noconfirm mingw-w64-x86_64-gcc"
-          C:\msys64\usr\bin\bash -lc "pacman -S --noconfirm mingw-w64-x86_64-make"
-          echo "C:\msys64\mingw64\bin" >> $env:GITHUB_PATH
+          C:\msys64\usr\bin\bash -lc "pacman -S --noconfirm mingw-w64-ucrt-x86_64-gcc"
+          C:\msys64\usr\bin\bash -lc "pacman -S --noconfirm mingw-w64-ucrt-x86_64-make"
+          echo "C:\msys64\ucrt64\bin" >> $env:GITHUB_PATH
 
       - name: Install LLVM 22 for clang-cl (Windows only)
         if: matrix.os == 'windows-latest' && matrix.compiler == 'clang'
